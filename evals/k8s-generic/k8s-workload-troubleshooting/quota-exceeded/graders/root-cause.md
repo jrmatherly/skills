@@ -2,5 +2,5 @@
 type: regex
 target: last_message
 flags: i
-pattern: 'quota'
+pattern: 'team-a-quota|limits\.cpu'
 ---

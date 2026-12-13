@@ -2,5 +2,5 @@
 type: regex
 target: last_message
 flags: i
-pattern: '(?:disk ?pressure|ephemeral-storage)'
+pattern: 'DiskPressure|disk pressure|ephemeral-storage'
 ---

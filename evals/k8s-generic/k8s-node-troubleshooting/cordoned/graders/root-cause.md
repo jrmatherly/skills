@@ -2,5 +2,5 @@
 type: regex
 target: last_message
 flags: i
-pattern: '(?:cordon|unschedulable|SchedulingDisabled)'
+pattern: 'cordon|SchedulingDisabled|unschedulable'
 ---

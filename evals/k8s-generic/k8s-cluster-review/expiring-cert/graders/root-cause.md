@@ -2,5 +2,5 @@
 type: regex
 target: last_message
 flags: i
-pattern: '(?:wildcard|certificate|renew)'
+pattern: 'wildcard|ACME|2026-12-16'
 ---

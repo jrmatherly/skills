@@ -74,7 +74,7 @@ They are a one-time fork of [ResumeSkills](https://github.com/Paramchoudhary/Res
 
 ### Kubernetes skills from k8s-servant
 
-Fourteen marketplace entries offer skills from [k8s-servant/k8s-skills](https://github.com/k8s-servant/k8s-skills) (Apache-2.0, by k8s-servant). Each entry is one upstream skill folder, fetched by Claude Code straight from upstream with a `git-subdir` source pinned to `e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7`. Nothing from upstream is copied into this repo. Each skill reads first and asks before changing anything; together they add about 2,700 tokens of descriptions to every session where they are enabled, so enable them only in the projects that run Kubernetes (`claude plugin install <name>@jrmatherly-skills --scope project`).
+Fourteen marketplace entries offer skills from [k8s-servant/k8s-skills](https://github.com/k8s-servant/k8s-skills) (Apache-2.0, by k8s-servant). Each entry is one upstream skill folder, fetched by Claude Code straight from upstream with a `git-subdir` source pinned to `e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7`. Nothing from upstream is copied into this repo. Each skill reads first and is told to ask before changing anything, but that is the skill's instruction, not a permission rule: where you enable them, add `ask` rules for the mutating verbs (`kubectl patch`, `exec`, `scale`, `annotate`, `label`, `rollout restart`, `helm rollback`). Together they add about 2,700 tokens of descriptions to every session where they are enabled, so enable them only in the projects that run Kubernetes (`claude plugin install <name>@jrmatherly-skills --scope project`).
 
 | Group | Skills |
 | --- | --- |

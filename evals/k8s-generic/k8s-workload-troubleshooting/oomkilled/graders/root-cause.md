@@ -2,5 +2,5 @@
 type: regex
 target: last_message
 flags: i
-pattern: 'OOM'
+pattern: 'OOMKilled|256Mi'
 ---
