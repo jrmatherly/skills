@@ -47,7 +47,7 @@ index 14c2402..e4b7484 100644
 -Report only. Name touched files, deletion count, `MUST KILL` flags with one line each, and skips.
 +Report only. Name touched files, counts of kept, rewritten, and deleted comments, `MUST KILL` flags with one line each, and skips.
 diff --git a/skills/j-mode/SKILL.md b/skills/j-mode/SKILL.md
-index 64093d0..de51f9e 100644
+index ee9fe58..0ce22b3 100644
 --- a/skills/j-mode/SKILL.md
 +++ b/skills/j-mode/SKILL.md
 @@ -103,6 +103,10 @@ You own every subagent's work. Review the diff and write your own summary. A sec

@@ -384,7 +384,7 @@ index 80335ea..a03f30f 100644
 +  registerMeter(on)
  }
 diff --git a/skills/j-mode/SKILL.md b/skills/j-mode/SKILL.md
-index 2a71963..8ae80a4 100644
+index 38860eb..bbbbc97 100644
 --- a/skills/j-mode/SKILL.md
 +++ b/skills/j-mode/SKILL.md
 @@ -115,6 +115,6 @@ Keep a comment only for a non-obvious *why* the code can't show. Keep it concise

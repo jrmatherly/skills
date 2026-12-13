@@ -122,7 +122,7 @@ npx skills add jrmatherly/skills -g -s coding-standards   # one skill
 npx skills add jrmatherly/skills --list                   # what's in the repo
 ```
 
-Avoid `--all`: the CLI also finds the plugins' skills under `plugins/` and this repo's own maintenance skill under `.claude/skills/`. jstack's 56 are written for Claude Code (its tools, `${CLAUDE_PLUGIN_ROOT}` paths), and with resume's 22 they would all land in every agent. The resume skills are plain Markdown, so another agent can take one by name (`-s tailor`). Keep skills current with `npx skills update`, and check what's installed with `npx skills ls -g`.
+Avoid `--all`: the CLI also finds the plugins' skills under `plugins/` and this repo's own maintenance skill under `.claude/skills/`. jstack's 57 are written for Claude Code (its tools, `${CLAUDE_PLUGIN_ROOT}` paths), and with resume's 22 they would all land in every agent. The resume skills are plain Markdown, so another agent can take one by name (`-s tailor`). Keep skills current with `npx skills update`, and check what's installed with `npx skills ls -g`.
 
 ## Checks
 
@@ -203,4 +203,4 @@ After `claude update`, run `/plugin-authoring` again; until then the check runs 
 
 Everything here that is not listed below (the `coding-standards` skill, the scripts, the jstack patches, this README) is MIT-licensed, see [`LICENSE`](LICENSE). The resume plugin and supabase-prompts carry their own notices, named in their sections above.
 
-jstack is a fork of [pstack](https://github.com/cursor/plugins/tree/main/pstack) by Lauren Tan, MIT-licensed; the upstream notice is kept in [`plugins/jstack/LICENSE`](plugins/jstack/LICENSE). Pinned upstream: `cursor/plugins@b1fbf4b60ac6813b4583ccc356850dafcf492665` (pstack 0.15.48).
+jstack is a fork of [pstack](https://github.com/cursor/plugins/tree/main/pstack) by Lauren Tan, MIT-licensed; the upstream notice is kept in [`plugins/jstack/LICENSE`](plugins/jstack/LICENSE). Pinned upstream: `cursor/plugins@67f6abcbeaa4b549c30f7fd7074424b3f747dcab` (pstack 0.15.51).
