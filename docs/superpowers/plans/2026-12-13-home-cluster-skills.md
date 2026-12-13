@@ -4,6 +4,24 @@
 
 > **Who runs this plan.** It is written in `~/dev/skills` and carried out by a session in `~/dev/home-cluster`, after the owner says go. That session reviews the plan against its own rules first, and may correct it. Every path below is relative to `~/dev/home-cluster` unless it says otherwise.
 
+## Status (2026-12-13)
+
+Carried out in home-cluster and pushed to its `main` as `54ae716c..0ccdc523` (8 commits). The Template CI run on `0ccdc523` was still running when this was recorded. Reported by the home-cluster session; the commits and skill folders were checked from here.
+
+| Task | State | Where |
+| --- | --- | --- |
+| 1. Ask rules | Done: 137 ask rules, including the research additions and a review's (helm delete/del/un, flux install/bootstrap/create, rollout flags and pause/resume, cnpg restart/destroy/hibernate/fencing, cilium uninstall, talosctl patch/edit/rollback/wipe). The owner chose **Option 1**: `flux reconcile`, `exec`, `create job --from` and `annotate` stay unasked | `54ae716c`, `a215410d`, `8b238284` |
+| 1b. Conditional asks in cluster-guard | **Deferred by the owner** | none |
+| 2. Secret-read guard | Done: `printsSecretData`, 20 guard tests. Limits it documents: an env var echoed through a shell, a Secret name from a variable, `xargs`, `talosctl get machineconfig` | `d984fe3c`, `50c3ca1b`, `0ccdc523` |
+| 3. Enable the stack skills | Done at local scope (`settings.local.json`). `claude-stack apply` leaves them on. Steps 3 and 4 (the load check and the guard check) wait for a fresh session | uncommitted, by design |
+| 4. `add-app` | Done: `add_app.py`, 27 tests, `DESIGN.md`, and a convention checker (`template/scripts/test_app_conventions.py`, 6 rules). CI and the Stop hook run `.claude/skills/*/scripts` (824 tests pass). The live probe rendered clean and was removed. The skill eval loop was skipped by the owner | `79ffffb9`, `0ccdc523` |
+| 5. `cluster-triage` | Done: hands off to the 14 stack skills only. The eval loop was skipped by the owner | inside `a919bfa6` |
+| 6. `talos-upgrade` | Done: the pre-flight also checks that HEAD and the rendered `talos/topf.yaml` match `origin/main`. `just talos diff` runs in the owner's Terminal panel, because it reads 1Password. The window test covers `upgrade-node` and `upgrade-k8s` | `a919bfa6`, `8b238284` |
+| 7. update-apps coverage | Covered: every own app is in the inventory, and model images are skipped by design. No change | none |
+| 8. Prose audit | Waiting for a Claude Code restart, so that jstack 0.15.51's `/jstack:no-prose` is live | none |
+
+The eval of the 7 generic k8s-servant skills (companion plan, Task 2) was also skipped by the owner, so only the 14 stack skills are offered.
+
 **Goal:** Close the gaps this session found and checked in home-cluster's agent tooling:
 - the guard doesn't block Secret reads;
 - the ask list misses most mutating verbs;
