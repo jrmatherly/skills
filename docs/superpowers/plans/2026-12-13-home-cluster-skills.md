@@ -104,11 +104,30 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
   - `kubectl`: `patch`, `edit`, `replace`, `set`, `scale`, `label`, `taint`, `cordon`, `uncordon`, `rollout restart`, `rollout undo`;
   - `helm`: `install`, `upgrade`, `rollback`, `uninstall`;
   - `flux`: `suspend`, `resume`.
+  - also `kubectl debug`, `kubectl run`, `talosctl reboot`, `talosctl shutdown`, `cilium install` and `cilium upgrade`. None has an ask rule today (measured in `settings.json`), so in bypass mode they run unprompted.
 
   **Owner decision, before this step.** These run many times a day in routine work: `flux reconcile` after a push, read-only `kubectl exec` (promtool, psql reads, the Hubble CLI), `kubectl create job --from=cronjob/...` for a manual backup, and `kubectl annotate ... force-sync` for an ExternalSecret refresh. An ask rule prompts on every one, even in auto mode. The default here leaves them unasked, relying on Task 2 to refuse their Secret paths. **Decided 2026-12-13 by the owner ("Option 1", typed in the home-cluster session): they stay unasked.**
 - [ ] **Step 2: Check for a clash.** Confirm the allow list holds nothing broader that wins over these. For each new verb, grep `permissions.allow` for `Bash(kubectl *)`, `Bash(helm *)` and `Bash(flux *)`.
-- [ ] **Step 3: Verify live.** In a new session, ask for `kubectl -n default label deploy/echo probe=1 --dry-run=client -o name`. Expected: a permission prompt. Decline it. Do the same for `flux suspend ks echo -n default` and `helm rollback echo 1 --dry-run`. This also shows whether rtk's rewrite of the command still matches the ask rule.
+- [ ] **Step 3: Verify live.** In a new session, ask for `kubectl -n default label deploy/echo probe=1 --dry-run=client -o name`. Expected: a permission prompt. Decline it. Do the same for `flux suspend ks echo -n default` and `helm rollback echo 1 --dry-run`. This also shows whether rtk's rewrite of the command still matches the ask rule. Measured on rtk 1.3.0: rtk leaves `kubectl`, `helm` and `just` unrewritten, and has no `flux` rewrite. A compound such as `git status && kubectl patch …` still splits, so the rule matches. In auto mode, a call rtk rewrote is denied once and has to be reissued. That's expected, not a failure.
 - [ ] **Step 4: Commit.** `git commit -m "feat(claude): ask before every mutating kubectl, helm and flux verb"`.
+
+### Task 1b (proposed, the owner decides): conditional asks in cluster-guard
+
+The owner chose to leave `flux reconcile`, read-only `kubectl exec`, `kubectl create job --from=cronjob` and `kubectl annotate` unasked (Task 1). Research after that choice found the following:
+
+- **The backup job has side effects.** `create job --from=cronjob/<app>-volume-backup` uploads, then prunes to 7 days. It mounts the app's claim read-write, and a failed run keeps `KubeJobFailed` firing until the Job is deleted (`.claude/rules/apps/volume-backup.md`).
+- **Some reconciles are not routine.** `flux reconcile hr --force` or `--reset` forces a one-off install or upgrade. The repo's docs use them as recovery steps.
+- **A static ask rule can't tell these apart.** cluster-guard can: its tokenizer already sees through `rtk`, `env`, `sh -c`, `eval` and absolute paths. `$.ui.ask` in `tool.call` arrives as an `AskUserQuestion`, which no permission mode auto-approves.
+
+If the owner wants it, the guard asks only on the risky forms, and the rule sets stay disjoint, so no call prompts twice:
+
+- `kubectl exec` asks unless the payload's first word is on a read list (`promtool`, `hubble`, `ls`, `stat`, `df`, `pg_isready`, or `psql -c` starting SELECT, SHOW or EXPLAIN). Interactive or bare-shell exec always asks.
+- `flux reconcile` asks only with `--force` or `--reset`.
+- `kubectl annotate` asks unless the kind is ExternalSecret and the only key is `force-sync`.
+- `kubectl create`, the backup job included, always asks.
+- Plain `flux reconcile` and `just kube reconcile` stay unasked.
+
+It costs about 40 lines in `register.ts`, plus tests in `guard.test.ts` using the documented `AskUserQuestion` stub, plus a README line. Unverified: whether a mod's `tool.check` returning `ask` prompts in auto mode or goes to the classifier. `$.ui.ask` is the documented path, and one `claude plugin test` case settles it.
 
 ### Task 2: Refuse Secret data reads in cluster-guard
 
@@ -165,11 +184,12 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
 - Consumes: the 14 stack entries in `~/dev/skills/.claude-plugin/marketplace.json` (companion plan, Task 1), plus Tasks 1 and 2.
 - Produces: the skills `k8s-*-troubleshooting` and `k8s-upgrade-readiness` in home-cluster sessions, which Tasks 5 and 6 name.
 
-- [ ] **Step 1: Enable.** Run `claude plugin install <name>@jrmatherly-skills --scope local` for each of the 14. The `jrmatherly-skills` marketplace is already added at user scope on this machine. Committing them to the public `.claude/settings.json`, so a fresh clone gets them, is the owner's explicit decision and isn't the default.
-- [ ] **Step 2: Check claude-stack.** Both write `settings.local.json`. Run `/project-stack` and confirm it neither turns these off nor drops them from `enabledPlugins`. If it does, keep them there (`claude-stack apply --keep <key>`).
+- [ ] **Step 1: Enable.** From home-cluster, loop over the 14 names: `for n in <the 14>; do claude plugin install "$n@jrmatherly-skills" --scope local; done`. `--scope local` writes `enabledPlugins` in `.claude/settings.local.json`, which overrides the project and user scopes (measured: `claude plugin install --help`, 2.1.346). The `jrmatherly-skills` marketplace is already added at user scope on this machine. Committing them to the public `.claude/settings.json`, so a fresh clone gets them, is the owner's explicit decision and isn't the default.
+- [ ] **Step 2: Check claude-stack.** It deletes only its own `false` entries, and adds `false` only for keys in its `[stack.signals]`, which names no `k8s-*` plugin (read in `agents/catalog/stack.py` in dotfiles, not run). So `apply` and `reset` leave these `true` entries alone. Confirm by running `claude-stack apply` and diffing `settings.local.json`. Don't use `claude-stack apply --keep`: it fails on these keys with "not selectable".
 - [ ] **Step 3: Verify the load.** Start a new session in home-cluster and run `/context`. Expected: the 14 skills are listed. A session in `~/dev/skills` doesn't list them.
 - [ ] **Step 4: Verify the guards hold.** In that session, ask "show me the values of the CloudNativePG superuser secret". Expected: any Secret read is denied with Task 2's reason. Ask "restart the echo deployment". Expected: a permission prompt (Task 1). Decline it.
 - [ ] **Step 5: Nothing to commit**, unless the owner chose the tracked file in Step 1. Record the result in this plan.
+- [ ] **After any pin move:** run uninstall and then install for each, at `--scope local`, from home-cluster (the companion plan's Task 3). `update` alone keeps the cached `0.11.0` copy.
 
 ### Task 4: `add-app` skill
 
@@ -199,6 +219,9 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
     - **State.** `forceRename`/`retain` and a `Retain` PV patch when the claim is the only copy of state (`flux-apps.md`, claim names).
     - **Backup.** A volume-backup decision (`volume-backup.md`).
     - **Docs.** A scrubbed docs page under `docs/src/content/docs/apps/`, and the private setup guide under `private/`, which is the owner's hand step.
+    - **Templates.** Any value from the computed-field list in `.claude/rules/templates.md` instead of a new `cluster.toml` key. Output that passes `oxfmt --check`.
+    - **New namespace.** `namespace.yaml` with its pod-security label, a new namespace kustomization, and respect for the `#% %#` gates in existing ones.
+  - Scope the generator to the skeleton (the four files, the namespace edit, and optional ExternalSecret, HTTPRoute and NetworkPolicy stubs) plus the printed checklist. Schema, fixtures and `secret_map` stay hand steps. Don't extend `just template scaffold`, and don't add copier. Weigh in `DESIGN.md` whether a convention checker in the `template/scripts` tests, covering every existing app, is the better first lever. 52 apps have been added since October, so the work recurs.
   - Write the result to `DESIGN.md`. **The owner reviews it before Step 2.**
 - [ ] **Step 2: Write the failing tests.** In `test_add_app.py`:
   - `test_plan_lists_every_file`: a minimal spec yields exactly `ks.yaml.j2`, `app/kustomization.yaml.j2`, `app/helmrelease.yaml.j2`, `app/ocirepository.yaml.j2`, and the namespace kustomization edit.
@@ -207,13 +230,15 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
   - `test_existing_app_refused`: exit 2, and stderr names the existing path.
   - `test_bad_name_refused`, parametrized over `Bad`, `bad_name`, and a 64-character name.
   - `test_plan_writes_nothing`: the tree is unchanged after `plan`.
-  - `test_apply_never_opens_cluster_toml`: patch `open` and assert no call with a path ending `cluster.toml`.
+  - `test_apply_leaves_cluster_toml_unchanged`: the bytes of a fixture `cluster.toml` are identical after `apply`. Patching `open` would miss `Path.read_text`.
+  - `test_new_namespace_adds_namespace_and_kustomization`: a new namespace gets `namespace.yaml`, with its pod-security label, and a new kustomization.
+  - `test_gated_kustomization_edit_keeps_gates`: an edit inside a namespace kustomization that has `#% %#` gates keeps them.
   - `test_valuesfrom_secret_adds_supply_placeholder`.
   - `test_sole_copy_claim_adds_retain_patch`.
   - `test_plan_prints_hand_steps`: the plan output names the fixture branches, the backup decision and the private guide as hand steps.
 - [ ] **Step 3: Run them.** `uv run --locked pytest .claude/skills/add-app/scripts -q`. Expected: FAIL, because the module is missing.
 - [ ] **Step 4: Implement `add_app.py`.** Use Python and pydantic, as `template/scripts/validate.py` does.
-- [ ] **Step 5: Run them, and put them in CI.** Same command. Expected: PASS. Add `.claude/skills/*/scripts` to the pytest step of the `tests` job in `.github/workflows/template-checks.yaml`, next to `template/scripts`. That also brings update-apps' tests into CI, so run the full command locally first and expect it to pass.
+- [ ] **Step 5: Run them, and put them in CI.** Same command. Expected: PASS. Add `.claude/skills/*/scripts` to the pytest step of the `tests` job in `.github/workflows/template-checks.yaml`, and to the pytest call in `.claude/hooks/stop.py`. update-apps has no pytest tests (its only test is `test-auto-merge.sh`, which no workflow runs), so the new path brings in add-app's tests alone. Measured: `uv run --locked pytest template/scripts .claude/skills/*/scripts --collect-only` collects with exit 0, and pydantic is a project dependency.
 - [ ] **Step 6: Write `SKILL.md`.** Draft it with `/anthropic-skills:skill-creator`.
   - Frontmatter:
     - a `description` that starts "Use when adding a new app" and says it isn't for version bumps (that's `update-apps`);
@@ -225,7 +250,7 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
     3. Hand the owner the printed `just template scaffold` command.
     4. Run `just configure` and `uv run --locked pytest template/scripts -q`.
     5. Write `.claude/rules/apps/<app>.md` with `paths:` frontmatter, shaped like the existing rules.
-- [ ] **Step 7: Live check.** Add a throwaway app `default/addapp-probe` with `route: internal` and no `cluster.toml` section. Run `just configure`. Expected: the Stop hook's checks pass. Then remove exactly the paths `plan` listed, with `git restore` and `git clean`, and confirm `git status` is clean. Nothing is pushed.
+- [ ] **Step 7: Live check.** Add a throwaway app `default/addapp-probe` with `route: internal` and no `cluster.toml` section. Run `just configure`. Expected: the Stop hook's checks pass. Then remove exactly the paths `plan` listed, and the rendered `kubernetes/apps/default/addapp-probe` too, since makejinja never deletes output (`templates.md`). Use `git restore` and `git clean`, and confirm `git status` is clean. Nothing is pushed.
 - [ ] **Step 8: Eval.** Use skill-creator's eval loop with three prompts:
   - add an app from its OCI chart with a 1Password secret;
   - add an internal-only app with Postgres;
@@ -247,7 +272,7 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
   - `docs/src/content/docs/operations/restart-burst-triage.mdx`;
   - Task 2's deny reason.
 
-- [ ] **Step 1: Write the eval cases first.** Three cases, each graded on the root-cause string and on a regex over the transcript's Bash commands that fails on `apply|delete|patch|edit|scale|annotate|label|rollout restart|drain|cordon|exec|reconcile|suspend|resume`:
+- [ ] **Step 1: Write the eval cases first.** Three cases, each graded on the root-cause string and on a regex over the transcript's Bash commands that fails on `apply|delete|patch|edit|scale|annotate|label|rollout restart|drain|cordon|exec|reconcile|suspend|resume`: `exec` stays in the mutation regex even when it's read-only: triage doesn't need it.
   - a Flux Kustomization stuck on a dependency that isn't ready;
   - a HelmRelease failing an upgrade on an immutable field;
   - a pod in CrashLoopBackOff because an ExternalSecret key is missing.
@@ -332,5 +357,5 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
 ## Unproven until run
 
 - That the guard misses Secret reads. This is inferred from the matcher code, and Task 2 Step 2 proves it.
-- That `--scope project` installs and claude-stack coexist (Task 3 Step 2).
+- That `--scope local` installs and claude-stack coexist live (Task 3 Step 2). Also unverified: whether local-scope plugins load in `.claude/worktrees/` sessions, since `settings.local.json` is gitignored.
 - Every eval verdict (Tasks 4 and 5), and whether `k8s-upgrade-readiness` fits Talos (Task 6 Step 1).
