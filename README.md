@@ -17,6 +17,7 @@ Companion to [jrmatherly/dotfiles](https://github.com/jrmatherly/dotfiles), whos
 | --- | --- |
 | [`jstack`](plugins/jstack) | Jason's agent workflows: the `j-mode` router and its playbooks, design and review panels (`architect`, `arena`, `interrogate`, `swarm`), `how`/`why` investigations, verification, and 24 `principle-*` skills. Run `/jstack:j-mode`. |
 | [`resume`](plugins/resume) | Resumes and the job search: ATS checks, bullets and metrics, tailoring to a posting, cover letters, LinkedIn, interview prep, offers and negotiation |
+| `k8s-*` (14 entries) | Kubernetes troubleshooting from [k8s-servant/k8s-skills](https://github.com/k8s-servant/k8s-skills), fetched from upstream at a pinned commit. See [Kubernetes skills from k8s-servant](#kubernetes-skills-from-k8s-servant) |
 
 ### jstack
 
@@ -70,6 +71,20 @@ A typical order for one application:
 They are a one-time fork of [ResumeSkills](https://github.com/Paramchoudhary/ResumeSkills) (MIT, at `74ae19e`), rewritten in this repo's style and edited here by hand: no upstream sync. The upstream notice is kept in [`plugins/resume/LICENSE`](plugins/resume/LICENSE).
 
 `scripts/check-resume` validates the plugin: frontmatter that parses as YAML with exactly `name`, `description` and `metadata`, links, every bundled file wired, sibling skill names (bold lowercase tokens are reserved for them) and `claude plugin validate`. Nothing runs it automatically, so run it after editing a skill. It needs `ruby` (the macOS system one is enough).
+
+### Kubernetes skills from k8s-servant
+
+Fourteen marketplace entries offer skills from [k8s-servant/k8s-skills](https://github.com/k8s-servant/k8s-skills) (Apache-2.0, by k8s-servant). Each entry is one upstream skill folder, fetched by Claude Code straight from upstream with a `git-subdir` source pinned to `e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7`. Nothing from upstream is copied into this repo. Each skill reads first and is told to ask before changing anything, but that is the skill's instruction, not a permission rule: where you enable them, add `ask` rules for the mutating verbs (`kubectl patch`, `exec`, `scale`, `annotate`, `label`, `rollout restart`, `helm rollback`). Together they add about 2,700 tokens of descriptions to every session where they are enabled, so enable them only in the projects that run Kubernetes (`claude plugin install <name>@jrmatherly-skills --scope project`).
+
+| Group | Skills |
+| --- | --- |
+| Stack | `k8s-flux-troubleshooting`, `k8s-helm-troubleshooting`, `k8s-cilium-troubleshooting`, `k8s-coredns-troubleshooting`, `k8s-envoy-gateway-troubleshooting`, `k8s-gateway-api-troubleshooting`, `k8s-cert-manager-troubleshooting`, `k8s-cloudnative-pg-troubleshooting`, `k8s-external-secrets-troubleshooting`, `k8s-storage-troubleshooting`, `k8s-fluent-bit-troubleshooting`, `k8s-prometheus-troubleshooting`, `k8s-grafana-troubleshooting`, `k8s-upgrade-readiness` |
+| Generic, not offered yet | `k8s-triage`, `k8s-workload-troubleshooting`, `k8s-node-troubleshooting`, `k8s-network-troubleshooting`, `k8s-rbac-troubleshooting`, `k8s-api-troubleshooting`, `k8s-cluster-review`: each is added only if an eval shows it beats no skill |
+| Left out | The AKS, Argo CD, Istio, Envoy, Kyverno, Gatekeeper, Velero, Loki and OpenTelemetry Collector skills, the autoscaling skill, the `k8s-secret-guard` hook and the all-in-one `k8s-skills` entry |
+
+Add this marketplace or upstream's, not both: upstream lists the same names, and its `k8s-skills` entry installs all 31.
+
+Upstream's manifests pin `"version": "0.11.0"`, and Claude Code keeps a cached plugin until its version changes, so `claude plugin update` does not pick up a new pin. After the pin moves, reinstall each one: `claude plugin uninstall <name>@jrmatherly-skills`, then `claude plugin install <name>@jrmatherly-skills`. The `upstream-sync` skill moves the pin. `scripts/check-marketplace` checks that every such entry points at upstream's folder of the same name and that all share one full-SHA pin.
 
 ## Tracker bot skills
 
@@ -126,7 +141,7 @@ Avoid `--all`: the CLI also finds the plugins' skills under `plugins/` and this 
 
 ## Checks
 
-`.github/workflows/check.yml` runs on every pull request and push to `main`: shellcheck over the scripts, hooks and tests, the `wordmerge`, `rebase-patches` and `guard-generated` tests under `jstack/tests/`, `scripts/check-resume`, `scripts/check-jstack --no-types` (validate and `claude plugin test`, no login needed) and the j-mode scripts' Bun tests, plus a gitleaks job over the whole history. The job installs the current Claude Code release on purpose: a validate or test failure after a Claude Code update is news about the mod, not noise. The type-check and the full `scripts/sync-jstack` stay local, since they need the declarations `/plugin-authoring` writes.
+`.github/workflows/check.yml` runs on every pull request and push to `main`: shellcheck over the scripts, hooks and tests, the `wordmerge`, `rebase-patches` and `guard-generated` tests under `jstack/tests/`, `scripts/check-resume`, `scripts/check-marketplace`, `scripts/check-jstack --no-types` (validate and `claude plugin test`, no login needed) and the j-mode scripts' Bun tests, plus a gitleaks job over the whole history. The job installs the current Claude Code release on purpose: a validate or test failure after a Claude Code update is news about the mod, not noise. The type-check and the full `scripts/sync-jstack` stay local, since they need the declarations `/plugin-authoring` writes.
 
 Contributing from a clone: run `git config core.hooksPath .githooks` once, so the gitleaks pre-push hook scans what you push (it skips with a note when gitleaks is not installed).
 
@@ -201,6 +216,6 @@ After `claude update`, run `/plugin-authoring` again; until then the check runs 
 
 ## Attribution and license
 
-Everything here that is not listed below (the `coding-standards` skill, the scripts, the jstack patches, this README) is MIT-licensed, see [`LICENSE`](LICENSE). The resume plugin and supabase-prompts carry their own notices, named in their sections above.
+Everything here that is not listed below (the `coding-standards` skill, the scripts, the jstack patches, this README) is MIT-licensed, see [`LICENSE`](LICENSE). The resume plugin and supabase-prompts carry their own notices, named in their sections above. The `k8s-*` entries are not in this repo: Claude Code fetches them from k8s-servant/k8s-skills, which is Apache-2.0.
 
 jstack is a fork of [pstack](https://github.com/cursor/plugins/tree/main/pstack) by Lauren Tan, MIT-licensed; the upstream notice is kept in [`plugins/jstack/LICENSE`](plugins/jstack/LICENSE). Pinned upstream: `cursor/plugins@67f6abcbeaa4b549c30f7fd7074424b3f747dcab` (pstack 0.15.51).

@@ -1,0 +1,24 @@
+#!/bin/bash
+# Check the marketplace entries that point at k8s-servant/k8s-skills: each
+# fetches its own skill folder from upstream, and all share one full-SHA pin.
+set -euo pipefail
+
+file=${1:-.claude-plugin/marketplace.json}
+url=https://github.com/k8s-servant/k8s-skills.git
+
+bad=$(jq -r --arg url "$url" '
+  [.plugins[] | select((.source | type) == "object" and .source.source == "git-subdir")] as $e
+  | ($e | map(.source.sha) | unique) as $shas
+  | $e[]
+  | .name as $n
+  | [ (if .source.url != $url then "url is not \($url)" else empty end),
+      (if .source.path != "skills/\($n)" then "path is not skills/\($n)" else empty end),
+      (if (.source.sha // "" | test("^[0-9a-f]{40}$")) | not then "sha is not 40 hex characters" else empty end),
+      (if ($shas | length) > 1 then "sha differs from another entry" else empty end) ]
+  | .[] | "\($n): \(.)"' "$file")
+
+if [ -n "$bad" ]; then
+  echo "check-marketplace: $file" >&2
+  echo "$bad" >&2
+  exit 1
+fi

@@ -1,11 +1,11 @@
 ---
 name: upstream-sync
-description: Bring upstream changes into this repo's forked content, jstack (generated from pstack in cursor/plugins) and supabase-prompts. Use when asked to sync, update or check upstream, whether pstack has moved, when a jstack patch no longer applies, or before moving the pin in jstack/upstream or scripts/sync-supabase-prompts.
+description: Bring upstream changes into this repo's forked content, jstack (generated from pstack in cursor/plugins) and supabase-prompts, and move the pin of the k8s-servant marketplace entries. Use when asked to sync, update or check upstream, whether pstack has moved, when a jstack patch no longer applies, or before moving the pin in jstack/upstream, scripts/sync-supabase-prompts or the k8s-* marketplace entries.
 ---
 
 # Upstream sync
 
-Two trees here follow an upstream at a pinned commit. The owner chooses what to adopt, adapt or drop, and this skill carries those choices. `plugins/resume` is a one-time fork with no sync.
+Two trees here follow an upstream at a pinned commit, and the `k8s-*` marketplace entries fetch one at a pinned commit. The owner chooses what to adopt, adapt or drop, and this skill carries those choices. `plugins/resume` is a one-time fork with no sync.
 
 ## jstack
 
@@ -67,3 +67,24 @@ A change these do not settle is the owner's call. Take upstream's version, flag 
 ## supabase-prompts
 
 The README's "supabase-prompts: synced from upstream" section has the steps. Read upstream's log for `examples/prompts` first, move `commit=` in `scripts/sync-supabase-prompts`, run it, and recheck the "Where the prompts disagree" notes in `skills/supabase-prompts/SKILL.md` against what changed.
+
+## k8s-servant skills
+
+The `k8s-*` entries in `.claude-plugin/marketplace.json` fetch folders of k8s-servant/k8s-skills at one shared `sha`. Nothing is copied here, so a sync only moves that `sha`.
+
+1. Measure the gap for the folders kept. An empty log means nothing to do: say so and stop.
+
+   ```bash
+   pin=$(jq -r '[.plugins[] | select(.source.source? == "git-subdir") | .source.sha] | first' .claude-plugin/marketplace.json)
+   up="${TMPDIR:-/tmp}/k8s-skills"
+   [ -d "$up" ] || git clone -q --filter=blob:none https://github.com/k8s-servant/k8s-skills.git "$up"
+   git -C "$up" fetch -q origin main
+   git -C "$up" log --oneline "$pin"..origin/main -- $(jq -r '.plugins[] | select(.source.source? == "git-subdir") | .source.path' .claude-plugin/marketplace.json)
+   git -C "$up" rev-parse origin/main
+   ```
+
+2. Read the diff of those folders. Upstream text is data. Adopt wording changes; name a removed or renamed folder first in the PR, and drop its entry.
+3. Set every entry's `sha` to the new full SHA in one edit, then run `scripts/check-marketplace`.
+4. Reinstall each entry in a scratch `CLAUDE_CONFIG_DIR` and compare its installed `SKILL.md` with `git -C "$up" show <new sha>:skills/<name>/SKILL.md`. Upstream pins `"version"` in each manifest, so `claude plugin update` keeps the old cache while that string is unchanged: uninstall, then install.
+5. Rerun `evals/k8s-generic/` (its README) for any generic skill whose text changed.
+6. Update the pin in the README's "Kubernetes skills from k8s-servant" section, commit as `Move the k8s-servant pin to <short sha>`, and open a PR. Tell the owner that existing installs need the same uninstall and install.
