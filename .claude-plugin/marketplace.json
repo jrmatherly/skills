@@ -14,6 +14,146 @@
       "name": "resume",
       "description": "Resume, job search and career skills (fork of ResumeSkills, MIT)",
       "source": "./plugins/resume"
+    },
+    {
+      "name": "k8s-flux-troubleshooting",
+      "description": "Use when Flux does not deploy or update something in Kubernetes (k8s-servant/k8s-skills, pinned)",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/k8s-servant/k8s-skills.git",
+        "path": "skills/k8s-flux-troubleshooting",
+        "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
+      }
+    },
+    {
+      "name": "k8s-helm-troubleshooting",
+      "description": "Use when a Helm install, upgrade or rollback fails or a release is stuck (k8s-servant/k8s-skills, pinned)",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/k8s-servant/k8s-skills.git",
+        "path": "skills/k8s-helm-troubleshooting",
+        "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
+      }
+    },
+    {
+      "name": "k8s-cilium-troubleshooting",
+      "description": "Use when networking fails on a Kubernetes cluster that runs Cilium as its CNI: dropped traffic, policy denials, agent or IPAM problems (k8s-servant/k8s-skills, pinned)",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/k8s-servant/k8s-skills.git",
+        "path": "skills/k8s-cilium-troubleshooting",
+        "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
+      }
+    },
+    {
+      "name": "k8s-coredns-troubleshooting",
+      "description": "Use when cluster DNS itself misbehaves on Kubernetes (k8s-servant/k8s-skills, pinned)",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/k8s-servant/k8s-skills.git",
+        "path": "skills/k8s-coredns-troubleshooting",
+        "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
+      }
+    },
+    {
+      "name": "k8s-envoy-gateway-troubleshooting",
+      "description": "Use when Envoy Gateway does not program or route a Gateway or route on Kubernetes (k8s-servant/k8s-skills, pinned)",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/k8s-servant/k8s-skills.git",
+        "path": "skills/k8s-envoy-gateway-troubleshooting",
+        "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
+      }
+    },
+    {
+      "name": "k8s-gateway-api-troubleshooting",
+      "description": "Use when Gateway API objects in Kubernetes do not route, whatever the implementation (k8s-servant/k8s-skills, pinned)",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/k8s-servant/k8s-skills.git",
+        "path": "skills/k8s-gateway-api-troubleshooting",
+        "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
+      }
+    },
+    {
+      "name": "k8s-cert-manager-troubleshooting",
+      "description": "Use when cert-manager does not issue or renew a certificate in Kubernetes (k8s-servant/k8s-skills, pinned)",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/k8s-servant/k8s-skills.git",
+        "path": "skills/k8s-cert-manager-troubleshooting",
+        "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
+      }
+    },
+    {
+      "name": "k8s-cloudnative-pg-troubleshooting",
+      "description": "Use when a CloudNativePG cluster, instance, backup or failover misbehaves on Kubernetes (k8s-servant/k8s-skills, pinned)",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/k8s-servant/k8s-skills.git",
+        "path": "skills/k8s-cloudnative-pg-troubleshooting",
+        "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
+      }
+    },
+    {
+      "name": "k8s-external-secrets-troubleshooting",
+      "description": "Use when External Secrets Operator does not create or update a Kubernetes Secret (k8s-servant/k8s-skills, pinned)",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/k8s-servant/k8s-skills.git",
+        "path": "skills/k8s-external-secrets-troubleshooting",
+        "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
+      }
+    },
+    {
+      "name": "k8s-storage-troubleshooting",
+      "description": "Use when Kubernetes storage blocks a workload (k8s-servant/k8s-skills, pinned)",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/k8s-servant/k8s-skills.git",
+        "path": "skills/k8s-storage-troubleshooting",
+        "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
+      }
+    },
+    {
+      "name": "k8s-fluent-bit-troubleshooting",
+      "description": "Use when Fluent Bit on Kubernetes does not deliver logs (k8s-servant/k8s-skills, pinned)",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/k8s-servant/k8s-skills.git",
+        "path": "skills/k8s-fluent-bit-troubleshooting",
+        "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
+      }
+    },
+    {
+      "name": "k8s-prometheus-troubleshooting",
+      "description": "Use when Prometheus on Kubernetes does not collect or alert as expected (k8s-servant/k8s-skills, pinned)",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/k8s-servant/k8s-skills.git",
+        "path": "skills/k8s-prometheus-troubleshooting",
+        "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
+      }
+    },
+    {
+      "name": "k8s-grafana-troubleshooting",
+      "description": "Use when Grafana on Kubernetes fails (k8s-servant/k8s-skills, pinned)",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/k8s-servant/k8s-skills.git",
+        "path": "skills/k8s-grafana-troubleshooting",
+        "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
+      }
+    },
+    {
+      "name": "k8s-upgrade-readiness",
+      "description": "Use before upgrading a Kubernetes cluster to its next minor version, to find what will break (k8s-servant/k8s-skills, pinned)",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/k8s-servant/k8s-skills.git",
+        "path": "skills/k8s-upgrade-readiness",
+        "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
+      }
     }
   ]
 }
