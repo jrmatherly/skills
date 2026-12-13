@@ -63,7 +63,9 @@ Measured on 2026-12-13 at home-cluster `f95961e0` unless marked inferred.
 | 7. Own-app pins check | none | maybe `update-apps` | Evidence |
 | 8. Prose audit | PR 12 live after restart | `CLAUDE.md`, `.claude/rules/**` | Owner approves deletions |
 
-Tasks 1, 2, 4 and 7 are independent PRs from `main`. Task 3 waits for 1 and 2. Tasks 5 and 6 wait for 3. Task 8 goes last, because it audits what 4 to 6 add.
+**Scheduled 2026-12-13 by the owner:** Tasks 1, 2, 4 and 7 run first, natively in home-cluster. Each is committed locally, and there is one push at the end, on the owner's go. Tasks 3, 5 and 6 wait for the marketplace entries to reach `main` (`jrmatherly/skills` PR 14). Task 8 waits for a Claude Code restart. Task 4's `DESIGN.md` is reviewed by the owner in the home-cluster session.
+
+Tasks 1, 2, 4 and 7 are independent of one another. Task 3 waits for 1 and 2. Tasks 5 and 6 wait for 3. Task 8 goes last, because it audits what 4 to 6 add.
 
 The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates, CI and NetworkPolicies, and these tasks touch none of them. audit-tier2 Task 1 already changed `.github/workflows/template-checks.yaml` (`1eb172d5`), so Task 4's edit to it starts from that. The next local plan, `2026-12-13-hubble-flow-record.md`, touches only `kube-system/cilium/app`.
 
@@ -103,7 +105,7 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
   - `helm`: `install`, `upgrade`, `rollback`, `uninstall`;
   - `flux`: `suspend`, `resume`.
 
-  **Owner decision, before this step.** These run many times a day in routine work: `flux reconcile` after a push, read-only `kubectl exec` (promtool, psql reads, the Hubble CLI), `kubectl create job --from=cronjob/...` for a manual backup, and `kubectl annotate ... force-sync` for an ExternalSecret refresh. An ask rule prompts on every one, even in auto mode. The default here leaves them unasked, relying on Task 2 to refuse their Secret paths. Record the owner's choice here.
+  **Owner decision, before this step.** These run many times a day in routine work: `flux reconcile` after a push, read-only `kubectl exec` (promtool, psql reads, the Hubble CLI), `kubectl create job --from=cronjob/...` for a manual backup, and `kubectl annotate ... force-sync` for an ExternalSecret refresh. An ask rule prompts on every one, even in auto mode. The default here leaves them unasked, relying on Task 2 to refuse their Secret paths. **Decided 2026-12-13 by the owner ("Option 1", typed in the home-cluster session): they stay unasked.**
 - [ ] **Step 2: Check for a clash.** Confirm the allow list holds nothing broader that wins over these. For each new verb, grep `permissions.allow` for `Bash(kubectl *)`, `Bash(helm *)` and `Bash(flux *)`.
 - [ ] **Step 3: Verify live.** In a new session, ask for `kubectl -n default label deploy/echo probe=1 --dry-run=client -o name`. Expected: a permission prompt. Decline it. Do the same for `flux suspend ks echo -n default` and `helm rollback echo 1 --dry-run`. This also shows whether rtk's rewrite of the command still matches the ask rule.
 - [ ] **Step 4: Commit.** `git commit -m "feat(claude): ask before every mutating kubectl, helm and flux verb"`.
