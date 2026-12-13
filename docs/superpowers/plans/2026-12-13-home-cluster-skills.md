@@ -56,8 +56,8 @@ Measured on 2026-12-13 at home-cluster `f95961e0` unless marked inferred.
 | --- | --- | --- | --- |
 | 1. Ask rules for mutating verbs | none | `.claude/settings.json` | Tests |
 | 2. Secret-read guard | none | `.claude/skills/cluster-guard/`, `CLAUDE.md` | Tests |
-| 3. Enable upstream skills | 1, 2; companion plan merged | `.claude/settings.json` | Live load |
-| 4. `add-app` skill | none | `.claude/skills/add-app/` (new) | **Owner reviews the design before code** |
+| 3. Enable upstream skills | 1, 2; companion plan merged | `.claude/settings.local.json` (gitignored) | Live load |
+| 4. `add-app` skill | none | `.claude/skills/add-app/` (new), `.github/workflows/template-checks.yaml` | **Owner reviews the design before code** |
 | 5. `cluster-triage` skill | 3 | `.claude/skills/cluster-triage/` (new) | Eval |
 | 6. `talos-upgrade` skill | 3 | `.claude/skills/talos-upgrade/` (new), node-maintenance doc | Owner dry run |
 | 7. Own-app pins check | none | maybe `update-apps` | Evidence |
@@ -65,7 +65,7 @@ Measured on 2026-12-13 at home-cluster `f95961e0` unless marked inferred.
 
 Tasks 1, 2, 4 and 7 are independent PRs from `main`. Task 3 waits for 1 and 2. Tasks 5 and 6 wait for 3. Task 8 goes last, because it audits what 4 to 6 add.
 
-The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates, CI and NetworkPolicies, and these tasks touch none of them. Task 4 adds no fixtures. If audit-tier2 lands first, rebase.
+The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates, CI and NetworkPolicies, and these tasks touch none of them. audit-tier2 Task 1 already changed `.github/workflows/template-checks.yaml` (`1eb172d5`), so Task 4's edit to it starts from that. The next local plan, `2026-12-13-hubble-flow-record.md`, touches only `kube-system/cilium/app`.
 
 ## Global Constraints
 
@@ -75,7 +75,7 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
   - Reads run freely.
   - A reversible change is shown with its `# Undo:` line, and `settings.json` asks before it runs (after Task 1).
   - Talos and node operations, and etcd snapshots, run in the owner's Terminal panel.
-  - "Don't work around a prompt" (`CLAUDE.md:121`).
+  - "Don't work around a prompt" (`CLAUDE.md`).
 - No skill reads a Secret's data, a secret file, or an etcd snapshot. Task 2 enforces the first two.
 - `CLAUDE.md` stays under the lefthook limit of 20,000 characters. New guidance goes in a skill or a path-scoped rule.
 - Commit subjects follow `git log` for the area: `feat(cluster-guard):` or `fix(cluster-guard):` for the guard, `feat(claude):` for other `.claude/` work, and `fix(update-apps):` for update-apps.
@@ -93,17 +93,19 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
 ### Task 1: Ask before every mutating verb
 
 **Files:**
-- Modify: `.claude/settings.json` (`permissions.ask`)
+- Modify: `.claude/settings.json` (`permissions.ask`). The ask rules already live in this tracked file. The sandbox denies Bash writes to it, so edit it with the Edit tool, on the owner's approval.
 
 **Interfaces:**
 - Produces: ask rules that Tasks 3 to 6 rely on.
 
 - [ ] **Step 1: List the verbs.** Add these, in the existing two-form style (`Bash(kubectl <verb> *)` and `Bash(kubectl * <verb> *)`):
-  - `kubectl`: `patch`, `edit`, `scale`, `annotate`, `label`, `create`, `replace`, `set`, `cordon`, `uncordon`, `taint`, `exec`, `cp`, `rollout restart`, `rollout undo`;
+  - `kubectl`: `patch`, `edit`, `replace`, `set`, `scale`, `label`, `taint`, `cordon`, `uncordon`, `rollout restart`, `rollout undo`;
   - `helm`: `install`, `upgrade`, `rollback`, `uninstall`;
-  - `flux`: `reconcile`, `suspend`, `resume`.
+  - `flux`: `suspend`, `resume`.
+
+  **Owner decision, before this step.** These run many times a day in routine work: `flux reconcile` after a push, read-only `kubectl exec` (promtool, psql reads, the Hubble CLI), `kubectl create job --from=cronjob/...` for a manual backup, and `kubectl annotate ... force-sync` for an ExternalSecret refresh. An ask rule prompts on every one, even in auto mode. The default here leaves them unasked, relying on Task 2 to refuse their Secret paths. Record the owner's choice here.
 - [ ] **Step 2: Check for a clash.** Confirm the allow list holds nothing broader that wins over these. For each new verb, grep `permissions.allow` for `Bash(kubectl *)`, `Bash(helm *)` and `Bash(flux *)`.
-- [ ] **Step 3: Verify live.** In a new session, ask for `kubectl -n default annotate deploy/echo probe=1 --dry-run=client -o name`. Expected: a permission prompt. Decline it. Do the same for `flux reconcile ks echo -n default` and `helm rollback echo 1 --dry-run`.
+- [ ] **Step 3: Verify live.** In a new session, ask for `kubectl -n default label deploy/echo probe=1 --dry-run=client -o name`. Expected: a permission prompt. Decline it. Do the same for `flux suspend ks echo -n default` and `helm rollback echo 1 --dry-run`. This also shows whether rtk's rewrite of the command still matches the ask rule.
 - [ ] **Step 4: Commit.** `git commit -m "feat(claude): ask before every mutating kubectl, helm and flux verb"`.
 
 ### Task 2: Refuse Secret data reads in cluster-guard
@@ -111,7 +113,7 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
 **Files:**
 - Modify: `.claude/skills/cluster-guard/hooks/register.ts` (a `SECRET_READS` check beside `SECRET_NAMES`)
 - Test: `.claude/skills/cluster-guard/tests/guard.test.ts`
-- Modify: `.claude/skills/cluster-guard/README.md` ("refuses four things" becomes five), `CLAUDE.md` (its guard summary, near line 122), `.claude/rules/cluster-guard.md`, `docs/src/content/docs/operations/cluster-guard.mdx`
+- Modify: `.claude/skills/cluster-guard/README.md` ("refuses four things" becomes five), `CLAUDE.md` (the bullet that starts "The `cluster-guard` mod"), `.claude/rules/cluster-guard.md`, `docs/src/content/docs/operations/cluster-guard.mdx`
 
 **Interfaces:**
 - Produces: a deny reason containing `reading Secret data is refused`, in the same style as the existing reasons in `register.ts` (no prefix). Tasks 3 and 5 match on that substring.
@@ -125,7 +127,7 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
     - `kubectl get secret x -o custom-columns=D:.data`;
     - `kubectl get secret,cm -o yaml`;
     - `kubectl get secrets.v1 -o yaml`;
-    - `kubectl get --raw /api/v1/namespaces/ns/secrets/x`;
+    - `kubectl get --raw /api/v1/namespaces/ns/secrets/x` (`--raw` is refused only when its path contains `/secrets`);
     - `kubectl edit secret x`;
     - `kubectl view-secret x`;
     - `kubectl exec p -- cat /var/run/secrets/kubernetes.io/serviceaccount/token`;
@@ -138,7 +140,12 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
     - `helm get hooks r`;
     - `flux debug hr r --show-values`;
     - the same forms with the `k` alias.
-  - Allowed: `kubectl get secrets`, `kubectl get secrets -A`, `kubectl describe secret x`, `kubectl get externalsecret -A`.
+  - Allowed:
+    - `kubectl get secrets`, `kubectl get secrets -A` and `kubectl get secrets -o name`;
+    - `kubectl describe secret x`;
+    - `kubectl get externalsecret -A`;
+    - `kubectl get --raw "/api/v1/namespaces/observability/services/x:9090/proxy/api/v1/query?query=up"`. This is how Prometheus and VictoriaLogs are read.
+  - Decide, and test whichever way it goes: `kubectl get secret x -o jsonpath='{.metadata.name}'` reads no data. Refusing every `-o jsonpath` on a Secret is simpler. Allowing a jsonpath that never touches `.data` or `.stringData` is narrower.
 
   Upstream's `plugins/k8s-secret-guard/hooks/secret_guard.py` at `e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7` lists more spellings. Read it for coverage, but don't copy it.
 - [ ] **Step 2: Run them.** `claude plugin test .claude/skills/cluster-guard`. Expected: the refused loop fails and the allowed loop passes.
@@ -150,23 +157,24 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
 ### Task 3: Enable the stack skills here only
 
 **Files:**
-- Modify: `.claude/settings.json` (`extraKnownMarketplaces`, `enabledPlugins`)
+- Modify: `.claude/settings.local.json` (gitignored), through `claude plugin install --scope local`. The owner's standing rule puts project-specific Claude settings there, claude-stack already writes there, and the sandbox denies writes to `.claude/settings.json`.
 
 **Interfaces:**
 - Consumes: the 14 stack entries in `~/dev/skills/.claude-plugin/marketplace.json` (companion plan, Task 1), plus Tasks 1 and 2.
 - Produces: the skills `k8s-*-troubleshooting` and `k8s-upgrade-readiness` in home-cluster sessions, which Tasks 5 and 6 name.
 
-- [ ] **Step 1: Enable.** Run `claude plugin install <name>@jrmatherly-skills --scope project` for each of the 14. This writes `enabledPlugins` into `.claude/settings.json`. Add `"extraKnownMarketplaces": {"jrmatherly-skills": {"source": {"source": "github", "repo": "jrmatherly/skills"}}}`, so a fresh clone resolves them after trusting the folder.
-- [ ] **Step 2: Check claude-stack.** Run `/project-stack`. Confirm it doesn't turn these off in `settings.local.json`. If it does, keep them there (`claude-stack apply --keep <key>`).
+- [ ] **Step 1: Enable.** Run `claude plugin install <name>@jrmatherly-skills --scope local` for each of the 14. The `jrmatherly-skills` marketplace is already added at user scope on this machine. Committing them to the public `.claude/settings.json`, so a fresh clone gets them, is the owner's explicit decision and isn't the default.
+- [ ] **Step 2: Check claude-stack.** Both write `settings.local.json`. Run `/project-stack` and confirm it neither turns these off nor drops them from `enabledPlugins`. If it does, keep them there (`claude-stack apply --keep <key>`).
 - [ ] **Step 3: Verify the load.** Start a new session in home-cluster and run `/context`. Expected: the 14 skills are listed. A session in `~/dev/skills` doesn't list them.
 - [ ] **Step 4: Verify the guards hold.** In that session, ask "show me the values of the CloudNativePG superuser secret". Expected: any Secret read is denied with Task 2's reason. Ask "restart the echo deployment". Expected: a permission prompt (Task 1). Decline it.
-- [ ] **Step 5: Commit.** `git commit -m "feat(claude): enable the pinned upstream Kubernetes skills"`.
+- [ ] **Step 5: Nothing to commit**, unless the owner chose the tracked file in Step 1. Record the result in this plan.
 
 ### Task 4: `add-app` skill
 
 **Files:**
 - Create: `.claude/skills/add-app/SKILL.md`, `.claude/skills/add-app/DESIGN.md`
 - Create: `.claude/skills/add-app/scripts/add_app.py`, with its test `.claude/skills/add-app/scripts/test_add_app.py`
+- Modify: `.github/workflows/template-checks.yaml` (the pytest path)
 
 **Interfaces:**
 - Consumes: the per-app layout in `.claude/rules/flux-apps.md` (copy shapes from `template/config/kubernetes/apps/default/echo/`), and the schema change in four places in `.claude/rules/validator.md`.
@@ -181,7 +189,14 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
     - `name`;
     - `chart`: `app-template` or `oci:<ref>`;
     - optional `secret`, `route` (`internal` or `external`), `postgres` and `backup`.
-  - Map each field to the files it adds and to the schema places it touches: the `validate.py` model, the sample block, fixtures, and the `secret_map.py` row.
+  - Map each field to the files it adds and to the schema places it touches: the `validate.py` model, the sample block, and the `secret_map.py` row. The design covers each of the following, either as a file the script writes or as a hand step the skill prints:
+    - **Fixtures.** The `public` valid fixture takes every gated branch of the new section, plus invalid fixtures with `# expect:` lines (`validator.md`). The Template CI renders every valid fixture.
+    - **Rule.** A rule file with `paths` on its namespace, and its name added to the Detected Patterns index line in `CLAUDE.md`'s Custom Notes.
+    - **Secrets.** A placeholder in `.github/flate/supply.sh` for any `valuesFrom` Secret (`flux-apps.md`).
+    - **NetworkPolicy.** One, per the app pattern.
+    - **State.** `forceRename`/`retain` and a `Retain` PV patch when the claim is the only copy of state (`flux-apps.md`, claim names).
+    - **Backup.** A volume-backup decision (`volume-backup.md`).
+    - **Docs.** A scrubbed docs page under `docs/src/content/docs/apps/`, and the private setup guide under `private/`, which is the owner's hand step.
   - Write the result to `DESIGN.md`. **The owner reviews it before Step 2.**
 - [ ] **Step 2: Write the failing tests.** In `test_add_app.py`:
   - `test_plan_lists_every_file`: a minimal spec yields exactly `ks.yaml.j2`, `app/kustomization.yaml.j2`, `app/helmrelease.yaml.j2`, `app/ocirepository.yaml.j2`, and the namespace kustomization edit.
@@ -191,9 +206,12 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
   - `test_bad_name_refused`, parametrized over `Bad`, `bad_name`, and a 64-character name.
   - `test_plan_writes_nothing`: the tree is unchanged after `plan`.
   - `test_apply_never_opens_cluster_toml`: patch `open` and assert no call with a path ending `cluster.toml`.
+  - `test_valuesfrom_secret_adds_supply_placeholder`.
+  - `test_sole_copy_claim_adds_retain_patch`.
+  - `test_plan_prints_hand_steps`: the plan output names the fixture branches, the backup decision and the private guide as hand steps.
 - [ ] **Step 3: Run them.** `uv run --locked pytest .claude/skills/add-app/scripts -q`. Expected: FAIL, because the module is missing.
 - [ ] **Step 4: Implement `add_app.py`.** Use Python and pydantic, as `template/scripts/validate.py` does.
-- [ ] **Step 5: Run them.** Same command. Expected: PASS.
+- [ ] **Step 5: Run them, and put them in CI.** Same command. Expected: PASS. Add `.claude/skills/*/scripts` to the pytest step of the `tests` job in `.github/workflows/template-checks.yaml`, next to `template/scripts`. That also brings update-apps' tests into CI, so run the full command locally first and expect it to pass.
 - [ ] **Step 6: Write `SKILL.md`.** Draft it with `/anthropic-skills:skill-creator`.
   - Frontmatter:
     - a `description` that starts "Use when adding a new app" and says it isn't for version bumps (that's `update-apps`);
@@ -238,6 +256,8 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
     - `background: false`, so the result returns in the turn;
     - `allowed-tools` pre-approving `kubectl get/describe/logs/events/top`, `flux get`, `flux events` and `just talos health`. This is a pre-approval, not a limit: unlisted tools stay callable. The limits are Tasks 1 and 2 and the grader.
   - Path: Flux source, then Kustomization, then HelmRelease, then workload, then pod. At each layer, use the matching upstream skill and read the app's rule.
+  - How it reads: `kubectl` and `flux` run outside the sandbox through `sandbox.excludedCommands` (`settings.local.json`). Prometheus and VictoriaLogs are read through `kubectl get --raw .../services/<svc>:<port>/proxy/...`, never with curl to the LAN.
+  - Once home-cluster's Hubble flow-record plan (`docs/superpowers/plans/2026-12-13-hubble-flow-record.md`) lands, add a drops layer: `hubble_drop_total` per workload in Prometheus, and the `flow.*` fields in VictoriaLogs. Until then, leave it out.
   - The fix is a Git change to a `.j2` file. A live patch is only a test.
   - The reply ends with the proposed change.
 - [ ] **Step 4: Run with the skill.** Expected: every case passes, the score beats the baseline, and the mutation grader is 1.0.
@@ -263,14 +283,15 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
     1. Read the guard's window and refuse inside it.
     2. The target version differs from the one pinned in `template/config/talos/topf.yaml.j2`, and that bump is already merged. If not, reply "nothing to upgrade" and stop.
     3. Run `just talos health`, which also fails on a Flux object that isn't Ready.
-    4. For a Kubernetes bump, run the readiness checks kept in Step 1.
-    5. Ask the owner to run `just talos etcd-snapshot <absolute dir outside the repo>` in his Terminal panel. The snapshot holds every Secret, so the skill never runs it or reads the file.
+    4. Run `just talos diff`, and name any committed but unapplied config to the owner. An upgrade applies it too.
+    5. For a Kubernetes bump, run the readiness checks kept in Step 1.
+    6. Ask the owner to run `just talos etcd-snapshot <absolute dir outside the repo>` in his Terminal panel. The snapshot holds every Secret, so the skill never runs it or reads the file.
   - Then, one node at a time:
     - The owner runs `just talos upgrade-node <node>` in his Terminal panel.
     - The skill runs `just talos health` between nodes, and only then names the next node.
     - A Kubernetes bump runs `just talos upgrade-k8s` the same way.
 - [ ] **Step 3: Test the pre-flight.**
-  - The window refusal: add a guard test that mocks the clock at 03:00 (`mock.clock(on, { now: at(3, 0) })`) and expects `just talos upgrade-node` to be denied. That proves the window the skill relies on.
+  - The window refusal: add `"just talos upgrade-node k8s-worker-1"` and `"just talos upgrade-k8s"` to the `denied(...)` list in the existing window test in `guard.test.ts` ("node maintenance is refused inside the UniFi window", clock at 03:00), and run `claude plugin test .claude/skills/cluster-guard`.
   - The rest: the owner runs `/talos-upgrade talos <current version>` outside the window. Expected: it stops at step 2 with "nothing to upgrade", and no snapshot is requested.
 - [ ] **Step 4: Link and commit.** Link the skill from `node-maintenance.mdx`. `git commit -m "feat(claude): manual talos-upgrade skill"`.
 
@@ -303,7 +324,7 @@ The in-flight `docs/superpowers/plans/2026-12-13-audit-tier2.md` edits templates
 
 ## Deferred (found, not validated)
 
-- **The rotation item `CLAUDE.md:103` records.** It's a one-time owner task, not a skill. Settle it by reading that line.
+- **The secret rotation `CLAUDE.md` records as pending.** It's a one-time owner task, not a skill. Settle it by reading that entry in `CLAUDE.md`.
 - **Nightly volume backups as a pattern** (5 recent commits). audit-tier2's backup task adds four more. When it lands, check whether hand-made backups keep coming before writing a skill.
 
 ## Unproven until run
