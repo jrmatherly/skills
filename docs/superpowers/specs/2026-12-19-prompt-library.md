@@ -37,7 +37,7 @@ Asked and answered in the session that wrote this spec. The owner asked for the 
 | `SSH_AUTH_SOCK` in the mod's processes | set (Desktop) |
 | `CLAUDE_PLUGIN_DATA` (via `$.process.hookEnv()`) | `~/.claude/plugins/data/<plugin>/` |
 | `$.prompt.submit({ asUser: true })` from a pane Button | The press hook **timed out at 10 s** (`ui.press … did not answer within 10000ms`) while a turn was running: submit waits for idle unless `wait: false`. A press must not await it. The submit itself still went through: "PTEST pane button submit" arrived as the owner's prompt once the session was idle |
-| `$.prompt.submit` from a command | **Not run.** Plan Task 1 settles it |
+| `$.prompt.submit` from a command | **Yes** (plan Task 1 Step 6, measured with a `/pprobe` dev mod that fires the submit without awaiting it). Terminal with `--plugin-dir`: sent and answered, labelled "Prompt from the pprobe plugin". Desktop: sent as the owner's prompt and answered. The test kit rejects it in every form, so only a live session settles it |
 
 From the 2.1.352 mod types and docs (read, not run):
 

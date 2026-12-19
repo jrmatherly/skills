@@ -379,3 +379,5 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
 ## Outcome
 
 (Filled in as tasks land: task, commit, any difference from the plan.)
+
+- Task 1 Step 6, 2026-12-19: a command's `$.prompt.submit` was sent and answered in both the terminal and Desktop, measured with a standalone `/pprobe` dev mod rather than the plugin's `/p`. `/p send` stays in Task 8.
