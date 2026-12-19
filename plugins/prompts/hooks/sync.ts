@@ -1,0 +1,55 @@
+import type { EngineInterface } from 'claude-code'
+
+// lastSync, repo and branch record the last success; error the last failure since.
+export type SyncStatus = { lastSync?: number; repo?: string; branch?: string; error?: string }
+
+const CLAIM_STALE_MS = 5 * 60_000
+const GIT_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes' }
+
+export async function syncRepo(
+  $: Pick<EngineInterface, 'store' | 'clock' | 'process'>,
+  opts: { repo: string; branch: string; dataDir: string; refreshHours: number; force?: boolean },
+): Promise<SyncStatus> {
+  let prev: SyncStatus = {}
+  try {
+    prev = ((await $.store.get('sync')) ?? {}) as SyncStatus
+    if (!opts.repo) return prev
+    const now = await $.clock.now()
+    const isFresh = prev.lastSync !== undefined && prev.repo === opts.repo && prev.branch === opts.branch && now - prev.lastSync < opts.refreshHours * 3600_000
+    if (isFresh && !opts.force) return prev
+
+    // Two sessions don't sync at once: a claim younger than CLAIM_STALE_MS is another session's live run.
+    const held = await $.store.get('sync-claim', { isVersioned: true })
+    if (typeof held.value === 'number' && now - held.value < CLAIM_STALE_MS) return prev
+    const claim = await $.store.set('sync-claim', now, { ifVersion: held.version })
+    if (!claim.isSet) return prev
+
+    let status: SyncStatus
+    try {
+      status = { ...prev, error: await fetchRepo($, opts.repo, opts.branch, `${opts.dataDir}/library`) }
+      if (!status.error) status = { lastSync: now, repo: opts.repo, branch: opts.branch }
+    } catch (x) {
+      status = { ...prev, error: String(x) }
+    } finally {
+      await $.store.delete('sync-claim', { ifVersion: claim.version }).catch(() => {}) // a stale claim expires anyway
+    }
+    await $.store.set('sync', status)
+    return status
+  } catch (x) {
+    return { ...prev, error: String(x) }
+  }
+}
+
+// Fetching by URL ignores any old remote, so a force-push upstream or a changed repo needs no repair.
+// `git init` on an existing repository changes nothing, so it runs every time.
+async function fetchRepo($: Pick<EngineInterface, 'process'>, repo: string, branch: string, dir: string): Promise<string | undefined> {
+  for (const [step, argv] of [
+    ['git init', ['git', 'init', dir]],
+    ['git fetch', ['git', '-C', dir, 'fetch', '--depth', '1', repo, branch]],
+    ['git reset', ['git', '-C', dir, 'reset', '--hard', 'FETCH_HEAD']],
+  ] as const) {
+    const r = await $.process.run(argv, { env: GIT_ENV, timeoutMs: 60_000 })
+    if (r.exitCode !== 0) return `${step} failed (${r.exitCode}): ${r.stderr.trim()}` // the step, not the argv, so a token in the URL stays out
+  }
+  return undefined
+}
