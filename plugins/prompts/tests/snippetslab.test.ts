@@ -47,3 +47,10 @@ test('a tool error or a throw is reported, structuredContent is read first', asy
   const structured = (async () => ({ content: [], isError: false, structuredContent: { snippets: [{ uuid: 'U', title: 'S' }] } })) as Mcp['call']
   expect((await listSnippets({ mcp: { connect: connected, call: structured } }, 'P')).entries.map(e => e.name)).toEqual(['s'])
 })
+
+test('a rejecting connect is an error, not a throw', async () => {
+  const connect = (async () => { throw new Error('mcp down') }) as Mcp['connect']
+  const call = (async () => { throw new Error('must not call') }) as Mcp['call']
+  expect(await listSnippets({ mcp: { connect, call } }, 'Prompts')).toEqual({ entries: [], error: 'mcp down' })
+  expect(await snippetBody({ mcp: { connect, call } }, 'U1')).toEqual({ error: 'mcp down' })
+})

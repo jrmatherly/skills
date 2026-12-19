@@ -5,9 +5,9 @@ type Mcp = Pick<EngineInterface, 'mcp'>
 
 // Connects, calls one tool, and returns its JSON result or why it failed; never throws.
 async function callTool($: Mcp, tool: string, args: Record<string, unknown>): Promise<{ value: any } | { error: string }> {
-  const c = await $.mcp.connect('snippetslab')
-  if (!c.isConnected) return { error: `not connected (${c.reason})` }
   try {
+    const c = await $.mcp.connect('snippetslab')
+    if (!c.isConnected) return { error: `not connected (${c.reason})` }
     const r = await $.mcp.call(c.server, tool, args)
     const first = r.content[0]
     const text = (first?.type === 'text' && first.text) || ''

@@ -1,6 +1,6 @@
 import type { EngineInterface, PluginOptions, PromptFilled, Register } from 'claude-code'
 import { expand, find, merge } from './expand'
-import { readLibrary, type PromptEntry } from './library'
+import { readLibrary, slug, type PromptEntry } from './library'
 import { listScratch } from './scratch'
 import { listSnippets, snippetBody } from './snippetslab'
 import { syncRepo, type SyncStatus } from './sync'
@@ -51,8 +51,15 @@ export async function rebuildIndex($: EngineInterface, cfg: Config): Promise<voi
 // Toasts a sync error once per new text, and rebuilds only when a sync landed.
 async function sync($: EngineInterface, cfg: Config): Promise<void> {
   if (!cfg.repo) return
-  const before = ((await $.store.get('sync')) ?? {}) as SyncStatus
-  const status = await syncRepo($, { repo: cfg.repo, branch: cfg.branch, dataDir: await dataDir($), refreshHours: cfg.refreshHours })
+  let before: SyncStatus = {}
+  let status: SyncStatus
+  try {
+    before = ((await $.store.get('sync')) ?? {}) as SyncStatus
+    status = await syncRepo($, { repo: cfg.repo, branch: cfg.branch, dataDir: await dataDir($), refreshHours: cfg.refreshHours })
+  } catch (x) {
+    status = { ...before, error: message(x) }
+    await $.store.set('sync', status) // kept, so the next session compares against it and stays quiet
+  }
   if (status.error && status.error !== before.error) $.ui.toast(`prompts: ${status.error}`)
   if (status.lastSync !== before.lastSync) await rebuildIndex($, cfg)
 }
@@ -81,7 +88,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'p' }, async ($, e) => {
     const [, name = '', text = ''] = e.args.trim().match(/^(\S*)\s*([\s\S]*)$/) ?? []
     if (!name) return { text: 'Usage: /p <name> [text]', isTextDisplayOnly: true }
-    const entry = find(index.entries, name)
+    const entry = find(index.entries, slug(name))
     if (!entry) return { text: `No prompt named ${name}.`, isTextDisplayOnly: true }
     const body = entry.body !== undefined ? { body: entry.body } : await snippetBody($, entry.ref ?? '')
     if ('error' in body) return { text: `${name}: ${body.error}`, isTextDisplayOnly: true }

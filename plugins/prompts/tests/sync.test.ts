@@ -119,3 +119,22 @@ test('a token in a URL is redacted from the stored error', async () => {
   expect(s2.error).toContain('https://***@github.com/x.git')
   expect(s2.error).not.toContain('ghp_secret')
 })
+
+test('refresh 0 pulls only when repo or branch changed, or when forced', async () => {
+  const sync = { lastSync: 1, repo, branch: 'main' }
+  const kept = fake({ sync }, 1000 * HOUR)
+  expect(await syncRepo(kept.$, { ...opts, refreshHours: 0 })).toEqual(sync)
+  expect(kept.calls).toHaveLength(0)
+
+  const first = fake({}, 1000 * HOUR)
+  await syncRepo(first.$, { ...opts, refreshHours: 0 })
+  expect(first.calls).toHaveLength(3)
+
+  const moved = fake({ sync }, 1000 * HOUR)
+  await syncRepo(moved.$, { ...opts, refreshHours: 0, branch: 'dev' })
+  expect(moved.calls).toHaveLength(3)
+
+  const forced = fake({ sync }, 1000 * HOUR)
+  await syncRepo(forced.$, { ...opts, refreshHours: 0, force: true })
+  expect(forced.calls).toHaveLength(3)
+})

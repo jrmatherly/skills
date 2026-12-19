@@ -6,7 +6,7 @@ import { fillReply } from '../hooks/register'
 const REPO = 'https://example.com/prompts.git'
 
 // The world beneath the mod: a store, a clock, a plugin data folder and a file tree the test can change.
-function world(on: On, files: Record<string, string>, fill: PromptFillResult = { isFilled: true }) {
+function world(on: On, files: Record<string, string>, fill: PromptFillResult = { isFilled: true }, env: Record<string, string> = { CLAUDE_PLUGIN_DATA: '/data' }) {
   mock.store(on)
   const clock = mock.clock(on, { now: 10 * 3600_000 })
   const fills: PromptFillInput[] = []
@@ -15,7 +15,7 @@ function world(on: On, files: Record<string, string>, fill: PromptFillResult = {
   let submits = 0
   on('command.register', ($, e) => { specs.push(e); return { value: { command: e.name } } })
   on('session.start', () => ({ cwd: '/work' }))
-  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_DATA: '/data' } }))
+  on('process.hookEnv', () => ({ value: env }))
   on('fs.list', ($, e) => {
     const dir = `${e.path}/`
     const names = Object.keys(files).filter(p => p.startsWith(dir)).map(p => p.slice(dir.length))
@@ -72,14 +72,15 @@ test('fillReply names each cause, and an unanswered fill does not say Not filled
   expect(unanswered).not.toContain('Not filled')
 })
 
-test('an unknown name and blank text', { options: LOCAL }, async ($, on) => {
+test('an unknown name, blank text and a capitalised name', { options: LOCAL }, async ($, on) => {
   const w = world(on, { '/prompts/plain.md': 'Plain body' })
   await start($)
   await w.clock.settle()
   const unknown = await p($, 'nope')
   expect(unknown).toEqual({ text: 'No prompt named nope.', isTextDisplayOnly: true })
   await p($, 'plain   \n ')
-  expect(w.fills.map(f => f.text)).toEqual(['Plain body'])
+  await p($, 'Plain x')
+  expect(w.fills.map(f => f.text)).toEqual(['Plain body', 'Plain body\n\nx'])
 })
 
 test('a first sync completing rebuilds the index', { options: { repo: REPO } }, async ($, on) => {
@@ -130,4 +131,16 @@ test('a SnippetsLab body error prints, display-only, and fills nothing', { optio
   await w.clock.settle()
   expect(await p($, 'draft')).toEqual({ text: 'draft: snippet not found', isTextDisplayOnly: true })
   expect(w.fills).toEqual([])
+})
+
+test('a missing plugin data folder toasts once', { options: { repo: REPO, ...LOCAL } }, async ($, on) => {
+  const w = world(on, { '/prompts/review.md': 'Review $ARGUMENTS' }, { isFilled: true }, {})
+  on('process.run', () => { throw new Error('must not run git') })
+  await start($)
+  await w.clock.settle()
+  await start($)
+  await w.clock.settle()
+  expect(w.toasts).toEqual(['prompts: no plugin data folder'])
+  await p($, 'review x')
+  expect(w.fills.map(f => f.text)).toEqual(['Review x'])
 })
