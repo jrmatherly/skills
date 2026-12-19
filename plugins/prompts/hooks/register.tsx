@@ -1,5 +1,5 @@
 import type { EngineInterface, PluginOptions, PromptFilled, Register } from 'claude-code'
-import { expand, find, merge } from './expand'
+import { expand, find, findTriggers, merge, replaceTriggers } from './expand'
 import { readLibrary, slug, type PromptEntry } from './library'
 import { listScratch } from './scratch'
 import { listSnippets, snippetBody } from './snippetslab'
@@ -95,5 +95,32 @@ export const register: Register = (on, options) => {
     const expansion = expand(body.body, text)
     const filled = await $.prompt.fill({ text: expansion, mode: 'replace' })
     return { text: fillReply(filled, entry.name, expansion), isTextDisplayOnly: true }
+  })
+
+  // The engine does not apply a rewrite to a slash command's line, so skip the lookups too.
+  on('prompt.submit', async ($, e, next) => {
+    if (e.command) return next(e)
+    const names = findTriggers(e.text)
+    if (!names.length) return next(e)
+    const bodies = new Map<string, string>()
+    await Promise.all(names.map(async name => {
+      const entry = find(index.entries, slug(name))
+      if (!entry) return $.ui.toast(`prompts: no prompt named ;;${name}`)
+      const body = entry.body !== undefined ? { body: entry.body } : await snippetBody($, entry.ref ?? '')
+      if ('error' in body) return $.ui.toast(`prompts: ;;${name}: ${body.error}`)
+      bodies.set(name, expand(body.body, ''))
+    }))
+    return next({ ...e, text: replaceTriggers(e.text, bodies) })
+  })
+
+  // Terminal only: Desktop does not draw these rows (measured). The expansion happens on send.
+  on('prompt.autocomplete', { token: /^;;/ }, async ($, e, next) => {
+    const typed = slug(e.token.slice(2))
+    const rows = index.entries.filter(x => x.name.startsWith(typed)).map(x => ({
+      text: `;;${x.name} `,
+      label: `;;${x.name}`,
+      description: x.description ? `${x.source}: ${x.description}` : x.source,
+    }))
+    return { suggestions: [...(await next(e)).suggestions, ...rows] }
   })
 }

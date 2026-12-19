@@ -12,7 +12,7 @@ function world(on: On, files: Record<string, string>, fill: PromptFillResult = {
   const fills: PromptFillInput[] = []
   const toasts: string[] = []
   const specs: unknown[] = []
-  let submits = 0
+  const submitted: string[] = []
   on('command.register', ($, e) => { specs.push(e); return { value: { command: e.name } } })
   on('session.start', () => ({ cwd: '/work' }))
   on('process.hookEnv', () => ({ value: env }))
@@ -24,15 +24,17 @@ function world(on: On, files: Record<string, string>, fill: PromptFillResult = {
   })
   on('fs.read', ($, e) => (e.path in files ? { value: files[e.path]! } : ({ deny: 'ENOENT' } as never)))
   on('prompt.fill', ($, e) => { fills.push(e); return fill })
-  on('prompt.submit', () => { submits++; return { drop: true } as never })
+  on('prompt.submit', ($, e) => { submitted.push(e.text); return { text: e.text } })
   on('ui.toast', ($, e) => { toasts.push(e.text ?? ''); return { value: undefined } })
-  return { clock, fills, toasts, specs, submits: () => submits }
+  return { clock, fills, toasts, specs, submitted, submits: () => submitted.length }
 }
 
 const start = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
 const p = ($: Engine, args: string) =>
   $.command.run({ command: 'p', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
 const LOCAL = { local_dir: '/prompts' }
+const send = ($: Engine, text: string, command?: { name: string; args: string }) =>
+  $.prompt.submit({ text, wait: false, origin: { kind: 'composer' }, ...(command && { command }) })
 
 test('session.start registers p', async ($, on) => {
   const w = world(on, {})
@@ -143,4 +145,50 @@ test('a missing plugin data folder toasts once', { options: { repo: REPO, ...LOC
   expect(w.toasts).toEqual(['prompts: no plugin data folder'])
   await p($, 'review x')
   expect(w.fills.map(f => f.text)).toEqual(['Review x'])
+})
+
+test(';;review in a plain prompt is rewritten on send', { options: LOCAL }, async ($, on) => {
+  const w = world(on, { '/prompts/review.md': 'Review' })
+  await start($)
+  await w.clock.settle()
+  await send($, 'please ;;review')
+  expect(w.submitted).toEqual(['please Review'])
+  expect(w.toasts).toEqual([])
+})
+
+test('a SnippetsLab trigger awaits its body', { options: { snippetslab_folder: 'Prompts' } }, async ($, on) => {
+  const w = world(on, {})
+  on('mcp.connect', () => ({ value: { isConnected: true, server: 'snippetslab' } }))
+  on('mcp.call', ($, e) => ({
+    value: e.tool === 'search_snippets'
+      ? { content: [{ type: 'text', text: JSON.stringify({ snippets: [{ uuid: 'U1', title: 'Snip' }, { uuid: 'U2', title: 'Gone' }] }) }], isError: false }
+      : e.args.snippet_uuid === 'U1'
+        ? { content: [{ type: 'text', text: JSON.stringify({ snippet: { fragments: [{ content: 'S' }] } }) }], isError: false }
+        : { content: [{ type: 'text', text: 'snippet not found' }], isError: true },
+  }) as never)
+  await start($)
+  await w.clock.settle()
+  await send($, 'x ;;snip')
+  await send($, ';;gone and ;;snip')
+  expect(w.submitted).toEqual(['x S', ';;gone and S'])
+  expect(w.toasts).toEqual(['prompts: ;;gone: snippet not found'])
+})
+
+test('a slash command is passed on untouched', { options: LOCAL }, async ($, on) => {
+  const w = world(on, { '/prompts/review.md': 'Review' })
+  await start($)
+  await w.clock.settle()
+  await send($, '/foo ;;review ;;nope', { name: 'foo', args: ';;review ;;nope' })
+  expect(w.submitted).toEqual(['/foo ;;review ;;nope'])
+  expect(w.toasts).toEqual([])
+})
+
+test('an unknown ;;name toasts and passes the text on, and a bare ;; is left alone', { options: LOCAL }, async ($, on) => {
+  const w = world(on, { '/prompts/review.md': 'Review' })
+  await start($)
+  await w.clock.settle()
+  await send($, 'try ;;nope and ;;review')
+  await send($, 'just ;; here')
+  expect(w.submitted).toEqual(['try ;;nope and Review', 'just ;; here'])
+  expect(w.toasts).toEqual(['prompts: no prompt named ;;nope'])
 })
