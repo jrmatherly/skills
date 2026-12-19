@@ -369,11 +369,11 @@ const THREE = {
 }
 const REVIEW_KEY = 'library:/prompts/review.md'
 
-test('the pane filters by query on terminal and desktop', { options: LOCAL }, async ($, on) => {
+test('the pane filters by query on every surface', { options: LOCAL }, async ($, on) => {
   const w = world(on, THREE)
   await start($)
   await w.clock.settle()
-  for (const surface of ['terminal', 'desktop'] as const) {
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     const ui = await $.ui.mount({ ...PANE, surface })
     expect(await ui.findAll({ type: 'Button', key: `fill:${REVIEW_KEY}` })).toHaveLength(1)
     await ui.input({ key: 'q', text: '', kind: 'change' })
@@ -435,4 +435,49 @@ test('/p with the pane not placed prints the list and closes the pane', { option
     isTextDisplayOnly: true,
   })
   expect(w.closed).toEqual(['prompts'])
+})
+
+test('/p with the pane placed resets the filter and opens it focused', { options: LOCAL }, async ($, on) => {
+  const w = world(on, THREE)
+  const opens: unknown[] = []
+  on('ui.open', ($, e) => { opens.push(e); return { value: { isPlaced: true } } as never })
+  await start($)
+  await w.clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.input({ key: 'q', text: 'rev', kind: 'change' })
+  expect(await p($, '')).toEqual({})
+  expect(opens).toEqual([expect.objectContaining({ id: 'prompts', title: 'Prompts', focus: true, closeOnEscape: true })])
+  expect(w.closed).toEqual([])
+  await ui.unmount()
+  const again = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect((await again.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('fill:'))).toHaveLength(3)
+  await again.unmount()
+})
+
+test('the filter needs every word, searches source and aliases, ignores case, and Enter on nothing fills nothing', { options: LOCAL }, async ($, on) => {
+  const w = world(on, { ...THREE, '/prompts/cr.md': '---\naliases: [codecheck]\n---\nCR' })
+  await start($)
+  await w.clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  const fills = async () => (await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('fill:')).map(b => b.key)
+  await ui.input({ key: 'q', text: 'REVIEW diff', kind: 'change' })
+  expect(await fills()).toEqual([`fill:${REVIEW_KEY}`])
+  await ui.input({ key: 'q', text: 'CodeCheck', kind: 'change' })
+  expect(await fills()).toEqual(['fill:library:/prompts/cr.md'])
+  await ui.input({ key: 'q', text: 'library plan', kind: 'change' })
+  expect(await fills()).toEqual(['fill:library:/prompts/plan.md'])
+  await ui.input({ key: 'q', text: '  ' })
+  expect(w.fills).toEqual([])
+  await ui.unmount()
+})
+
+test('a second press while the first runs sends once', { options: LOCAL }, async ($, on) => {
+  const w = world(on, THREE)
+  w.hold()
+  await start($)
+  await w.clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await Promise.all([ui.press({ key: `send:${REVIEW_KEY}` }), ui.press({ key: `send:${REVIEW_KEY}` })])
+  expect(w.submitEvents).toHaveLength(1)
+  await ui.unmount()
 })

@@ -135,24 +135,39 @@ function listText(): string {
   return lines.length ? lines.join('\n') : 'No prompts.'
 }
 
+// Every typed word must appear in the name, an alias, the description or the source.
 const matching = (q: string) => {
-  const words = q.trim().toLowerCase()
-  return rows().filter(r => [r.x.name, ...r.x.aliases, r.x.description].join(' ').toLowerCase().includes(words))
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean)
+  return rows().filter(r => {
+    const hay = [r.x.name, ...r.x.aliases, r.x.description, r.x.source].join(' ').toLowerCase()
+    return words.every(w => hay.includes(w))
+  })
 }
+
+// Not awaited: submit waits for idle, past a hook's 10 s budget while a turn runs (measured).
+function fire($: EngineInterface, name: string, args: PromptSubmitArgs): void {
+  const fail = (why: string) => $.ui.toast(`prompts: send ${name}: ${why}`)
+  void $.prompt.submit(args).then(r => { if (r.drop) fail(r.drop) }, x => fail(message(x)))
+}
+
+let isPicking = false // a second press while the first loads a body would send twice
 
 // A pane press fills or sends the entry's own body, so a shadowed row gives its own text, not the winner's.
 async function pick($: EngineInterface, x: PromptEntry, isSend: boolean): Promise<void> {
-  const body = await bodyOf($, x)
-  if ('error' in body) $.ui.toast(`prompts: ${x.name}: ${body.error}`)
-  else if (isSend) {
-    // Not awaited: submit waits for idle, past the press hook's 10 s budget while a turn runs (measured).
-    const fail = (why: string) => $.ui.toast(`prompts: send ${x.name}: ${why}`)
-    void $.prompt.submit(sendArgs(x.name, expand(body.body, ''), 'Pressed Send on')).then(r => { if (r.drop) fail(r.drop) }, e => fail(message(e)))
-  } else {
-    const filled = await $.prompt.fill({ text: expand(body.body, ''), mode: 'replace' })
-    if (!filled.isFilled) $.ui.toast(`prompts: ${x.name} was not filled${filled.refusal ? ` (${filled.refusal})` : ''}`)
+  if (isPicking) return
+  isPicking = true
+  try {
+    const body = await bodyOf($, x)
+    if ('error' in body) return $.ui.toast(`prompts: ${x.name}: ${body.error}`)
+    // Closed first: a focused pane holds the keys, which may refuse the fill as a dialog's.
+    await $.ui.close({ id: PANE })
+    const text = expand(body.body, '')
+    if (isSend) return fire($, x.name, sendArgs(x.name, text, 'Pressed Send on'))
+    const filled = await $.prompt.fill({ text, mode: 'replace' })
+    if (!filled.isFilled) $.ui.toast(`prompts: ${fillReply(filled, x.name, text).split('\n\n').pop()}`)
+  } finally {
+    isPicking = false
   }
-  await $.ui.close({ id: PANE })
 }
 
 // The live engine sends a refusal cause; the test kit strips a faked one, so the reply is tested here.
@@ -182,7 +197,7 @@ export const register: Register = (on, options) => {
     switch (sub) {
       case '': {
         await update($, query, () => '')
-        if ((await $.ui.open({ id: PANE, title: 'Prompts', focus: true })).isPlaced) return {}
+        if ((await $.ui.open({ id: PANE, title: 'Prompts', focus: true, closeOnEscape: true })).isPlaced) return {}
         await $.ui.close({ id: PANE }) // left open, it would appear unasked once the app attaches
         return shown(listText())
       }
@@ -216,9 +231,7 @@ export const register: Register = (on, options) => {
         if (!name) return shown('Usage: /p send <name> [text]')
         const found = await resolve($, cfg, name, text)
         if ('error' in found) return shown(found.error)
-        // Not awaited: submit waits for idle, past the hook's 10 s budget while a turn runs.
-        const fail = (why: string) => $.ui.toast(`prompts: send ${found.entry.name}: ${why}`)
-        void $.prompt.submit(sendArgs(found.entry.name, found.expansion)).then(r => { if (r.drop) fail(r.drop) }, x => fail(message(x)))
+        fire($, found.entry.name, sendArgs(found.entry.name, found.expansion))
         return shown(`Sent ${found.entry.name}.`)
       }
     }
@@ -253,8 +266,8 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column" gap={1}>
         <Input key="q" autoFocus value={q} placeholder="Filter prompts" submitLabel="fill" onInput={v => update($, query, () => v)}
-          onSubmit={v => { const first = matching(v)[0]; return first && pick($, first.x, false) }} />
-        <Box flexDirection="column" gap={1} overflowY="scroll">
+          onSubmit={v => { const first = v.trim() ? matching(v)[0] : undefined; return first && pick($, first.x, false) }} />
+        <Box flexDirection="column" overflowY="scroll">
           {!hits.length && <Text dimColor>{index.entries.length ? 'No prompt matches.' : 'No prompts.'}</Text>}
           {hits.map(({ x, isShadowed }) => {
             const id = `${x.source}:${x.ref ?? x.name}` // unique: scratch names are, and paths and UUIDs
@@ -262,8 +275,8 @@ export const register: Register = (on, options) => {
               <Box flexDirection="row" justifyContent="space-between" gap={1}>
                 <Text>{line(x, isShadowed)}</Text>
                 <Box flexDirection="row" gap={1} flexShrink={0}>
-                  <Button key={`fill:${id}`} variant="primary" onPress={() => pick($, x, false)}>Fill</Button>
-                  <Button key={`send:${id}`} onPress={() => pick($, x, true)}>Send</Button>
+                  <Button key={`fill:${id}`} variant="primary" label={`Fill ${x.name}`} onPress={() => pick($, x, false)}>Fill</Button>
+                  <Button key={`send:${id}`} label={`Send ${x.name}`} onPress={() => pick($, x, true)}>Send</Button>
                 </Box>
               </Box>
             )
