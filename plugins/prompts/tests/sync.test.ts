@@ -30,10 +30,12 @@ test('first sync inits, fetches by URL and resets', async () => {
   const status = await syncRepo(f.$, opts)
   expect(f.argvs()).toEqual([
     'git init /data/library',
-    `git -C /data/library fetch --depth 1 ${repo} main`,
+    `git -C /data/library fetch --depth 1 -- ${repo} main`,
     'git -C /data/library reset --hard FETCH_HEAD',
   ])
-  for (const c of f.calls) expect(c.init?.env?.GIT_TERMINAL_PROMPT).toBe('0')
+  for (const c of f.calls) {
+    expect(c.init).toEqual({ env: { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes', GCM_INTERACTIVE: 'never' }, timeoutMs: 60_000 })
+  }
   expect(status).toEqual({ lastSync: 10 * HOUR, repo, branch: 'main' })
   expect(await f.$.store.get('sync')).toEqual(status)
   expect(await f.$.store.get('sync-claim')).toBeUndefined()
@@ -94,4 +96,26 @@ test('an empty repo runs nothing', async () => {
   const f = fake()
   expect(await syncRepo(f.$, { ...opts, repo: '' })).toEqual({})
   expect(f.calls).toHaveLength(0)
+})
+
+test('a repo shaped like an option stays an operand', async () => {
+  const f = fake()
+  await syncRepo(f.$, { ...opts, repo: '--upload-pack=touch /tmp/pwned' })
+  const fetch = f.calls[1]!.argv
+  expect(fetch.indexOf('--')).toBeGreaterThan(-1)
+  expect(fetch.indexOf('--')).toBeLessThan(fetch.indexOf('--upload-pack=touch /tmp/pwned'))
+})
+
+test('a token in a URL is redacted from the stored error', async () => {
+  const leak = "fatal: could not read Password for 'https://ghp_secret:x-oauth@github.com': terminal prompts disabled"
+  const failed = fake({}, 10 * HOUR, argv => (argv.includes('fetch') ? { exitCode: 128, stderr: leak } : {}))
+  const status = await syncRepo(failed.$, opts)
+  expect(status.error).toContain("'https://***@github.com'")
+  expect(status.error).not.toContain('ghp_secret')
+  expect(JSON.stringify(await failed.$.store.get('sync'))).not.toContain('ghp_secret')
+
+  const rejected = fake({}, 10 * HOUR, () => new Error('git fetch https://ghp_secret@github.com/x.git: timed out'))
+  const s2 = await syncRepo(rejected.$, opts)
+  expect(s2.error).toContain('https://***@github.com/x.git')
+  expect(s2.error).not.toContain('ghp_secret')
 })
