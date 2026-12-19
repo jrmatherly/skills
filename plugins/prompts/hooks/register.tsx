@@ -207,11 +207,10 @@ export const register: Register = (on, options) => {
         return shown(listText())
       }
       case 'save': {
-        if (!name) return shown('Usage: /p save <name> [text]')
+        // The text is required: typing the command replaces the draft, so the box is empty here (measured).
+        if (!name || !text.trim()) return shown('Usage: /p save <name> <text>')
         if (RESERVED.includes(slug(name))) return shown(`${slug(name)} is a /p subcommand, so /p could not reach it. Pick another name.`)
-        const body = text || (await $.prompt.read()).text.trim()
-        if (!body) return shown('Nothing to save: the prompt box is empty.')
-        const saved = await saveScratch($, name, body)
+        const saved = await saveScratch($, name, text)
         if ('error' in saved) return shown(saved.error)
         await rebuildIndex($, cfg)
         return shown(`Saved ${saved.name}.`)

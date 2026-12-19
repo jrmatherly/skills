@@ -166,7 +166,7 @@ please ;;review
 - Type to filter. A row stays when every word that you typed appears in its name, aliases, description, or source. Case does not matter.
 - **Fill** puts that row's prompt in the prompt box. **Send** sends it as your own prompt. Both close the pane.
 - Enter fills the first row that matches. With an empty filter, Enter does nothing.
-- Esc closes the pane.
+- In the terminal, Esc closes the pane. In Desktop the pane is a tab: close it with the tab's ×.
 - A shadowed row fills or sends its own text, not the text of the prompt that shadows it.
 
 The pane does not update on its own. Run `/p` again after a save or a sync.
@@ -226,7 +226,7 @@ claude plugin update prompts@jrmatherly-skills
 ## Trust
 
 - **A saved prompt is sent as your own words.** `/p send`, **Send**, and `;;name` put the prompt's text in your turn, with the same authority as text that you type. Read a shared or third-party prompts repository before you point the plugin at it. The plugin pulls new commits in the background, so a later push by anyone who can write to the repository changes what `;;name` and `/p send` send. For a repository that others can write to, set `refresh_hours` to `0` and read the changes before you run `/p sync`, or use `/p <name>`, which shows the text before you send it.
-- **The plugin never runs a prompt's text.** It runs no shell, and a prompt has no syntax to read a file. A `;;name` inside a saved prompt is expanded when you fill the prompt and then send it, and is left as typed when the prompt itself came in through `;;name`.
+- **The plugin never runs a prompt's text.** It runs no shell, and a prompt has no syntax to read a file. A `;;name` inside a saved prompt is expanded when you fill the prompt and then send it yourself. It is left as typed when the prompt came in through `;;name`, `/p send` or the pane's **Send**: text the plugin sends doesn't pass back through its own `;;` expansion (measured with the pane's Send).
 - **The only program it starts is `git`**, to `init`, `fetch`, and `reset` its copy of your repository. It reads files under `local_dir` and under that copy, and it calls SnippetsLab's `search_snippets` and `get_snippet` tools when `snippetslab_folder` is set.
 - **A token in the repository URL is stored in two places.** The URL is in your Claude Code settings with the other options. After a pull succeeds, the plugin also keeps the URL as given in its own store, to notice when `repo` changes. The plugin hides the credentials in git errors and leaves the URL out of `/p status`, but both stored copies hold the token. Use a credential helper or SSH instead.
 

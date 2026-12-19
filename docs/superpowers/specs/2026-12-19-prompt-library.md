@@ -31,7 +31,7 @@ Asked and answered in the session that wrote this spec. The owner asked for the 
 | `$.session.surfaces()` | `[]` early in the session, `["desktop"]` later. The trigger for the attach was not found |
 | `$.ui.copy`, `$.ui.open` (pane) | `isCopied: true`, `isPlaced: true` once attached. `no-surface` before. The owner saw the pane as a "Plugin ptest" tab with its text and a working Button |
 | `prompt.submit` rewrite of `;;pt` in a plain prompt | **Yes in Desktop**: "hello ;;pt" arrived as "hello PTEST submit expansion" |
-| `prompt.autocomplete` row for `;;` | **Not drawn in Desktop** (owner's screenshot). Terminal untested |
+| `prompt.autocomplete` row for `;;` | **Not drawn in Desktop** (owner's screenshot). **Drawn in the terminal** (`;;rec` showed `;;recovered  library`, plan Task 11) |
 | `$.mcp.connect('snippetslab')` | `isConnected: true` |
 | `$.process.run(['git','ls-remote',…])` | exit 0 |
 | `SSH_AUTH_SOCK` in the mod's processes | set (Desktop) |
@@ -84,7 +84,7 @@ A name in several sources resolves scratch, then library, then SnippetsLab. With
 - `/p`: opens the picker pane: an `Input` that filters as you type, and per prompt its name, source and description with **Fill** and **Send** buttons. Where the pane is not placed (the app not attached yet, or no surface), the command prints the list instead.
 - `/p <name> [text]`: fills the box with the expanded prompt. When the fill is refused, the command prints the expansion and says `;;<name>` in a plain prompt sends the same text.
 - `/p send <name> [text]`: submits as the person's own prompt (Task 1 gate).
-- `/p save <name> [text]`: saves `text`, or the current draft when no text is given, to the scratchpad.
+- `/p save <name> <text>`: saves `text` to the scratchpad. The text is required: typing the command replaces the draft, so a typed command can't read it (measured, plan Task 11).
 - `/p list`: every entry, shadowed ones marked.
 - `/p rm <name>`: removes a scratchpad entry.
 - `/p sync`: pulls the repository now.

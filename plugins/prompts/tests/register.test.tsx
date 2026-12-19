@@ -228,23 +228,23 @@ test('/p save draft with text, then /p draft fills it', async ($, on) => {
   expect(w.fills.map(f => f.text)).toEqual(['Look at auth.ts'])
 })
 
-test('/p save with no text saves the current draft', async ($, on) => {
+test('/p save slugs the name', async ($, on) => {
   const w = world(on, {})
-  on('prompt.read', () => ({ value: { text: 'abc', cursor: 3 } }))
   await start($)
   await w.clock.settle()
-  expect((await p($, 'save My_Draft')).text).toBe('Saved my-draft.')
+  expect((await p($, 'save My_Draft abc')).text).toBe('Saved my-draft.')
   await p($, 'my-draft')
   expect(w.fills.map(f => f.text)).toEqual(['abc'])
 })
 
-test('/p save with nothing to save, or no name, saves nothing', async ($, on) => {
+test('/p save with no text, even with a draft in the box, or no name, saves nothing', async ($, on) => {
   const w = world(on, {})
-  on('prompt.read', () => ({ value: { text: '  ', cursor: 0 } }))
+  on('prompt.read', () => ({ value: { text: 'a draft', cursor: 7 } }))
   await start($)
   await w.clock.settle()
-  expect((await p($, 'save draft')).text).toBe('Nothing to save: the prompt box is empty.')
-  expect((await p($, 'save')).text).toBe('Usage: /p save <name> [text]')
+  expect((await p($, 'save draft')).text).toBe('Usage: /p save <name> <text>')
+  expect((await p($, 'save draft   ')).text).toBe('Usage: /p save <name> <text>')
+  expect((await p($, 'save')).text).toBe('Usage: /p save <name> <text>')
   expect((await p($, 'list')).text).toBe('No prompts.')
 })
 
