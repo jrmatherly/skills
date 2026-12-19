@@ -76,3 +76,11 @@ test('readLibrary skips a too-deep folder and keeps walking', async () => {
   expect(out.entries.map((e: { ref?: string }) => e.ref)).toEqual(['/d/a/z.md', '/e/w.md'])
   expect(out.capped).toContain('depth')
 })
+
+test('.md and README.md match in any case', async () => {
+  const f = (name: string): FsEntry => ({ name, kind: 'file', size: 2, mtimeMs: 1, isLink: false }) as FsEntry
+  const fake = {
+    fs: { list: async () => [f('X.MD'), f('readme.md'), f('Readme.MD')], read: async (p: string) => `body of ${p}` },
+  } as unknown as Pick<EngineInterface, 'fs'>
+  expect((await readLibrary(fake, ['/lib'])).entries.map(e => e.name)).toEqual(['x'])
+})

@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On, PromptFillInput, PromptFillResult, PromptSubmitInput } from 'claude-code'
-import { fillReply, sendArgs } from '../hooks/register'
+import { fillReply, refreshHours, sendArgs } from '../hooks/register'
 
 const REPO = 'https://example.com/prompts.git'
 
@@ -274,6 +274,12 @@ test('/p sync forces a fetch and rebuilds', { options: { repo: REPO } }, async (
   expect(fetches).toBe(2) // fresh, so only the force fetched
   await p($, 'review')
   expect(w.fills.map(f => f.text)).toEqual(['Review'])
+})
+
+// The kit refuses a non-number refresh_hours before the mod loads, so the fallback is tested here.
+test('a blank or missing refresh_hours counts as 6', () => {
+  expect([undefined, null, '', '  ', 'x', -1].map(refreshHours)).toEqual([6, 6, 6, 6, 6, 6])
+  expect([0, '0', 2.5].map(refreshHours)).toEqual([0, 0, 2.5])
 })
 
 test('a new sync error toasts once', { options: { repo: REPO } }, async ($, on) => {

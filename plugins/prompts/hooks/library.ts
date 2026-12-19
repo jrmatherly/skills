@@ -46,10 +46,11 @@ export async function readLibrary($: Pick<EngineInterface, 'fs'>, roots: string[
     for (const e of list.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       if (isFull) return
       const path = `${dir}/${e.name}`
+      const lower = e.name.toLowerCase()
       if (e.kind === 'dir' && !e.name.startsWith('.')) {
         if (depth < maxDepth) await walk(path, depth + 1)
         else capped ??= `skipped folders past depth ${maxDepth}, first ${path}`
-      } else if (e.kind === 'file' && e.name.endsWith('.md') && e.name !== 'README.md' && e.size <= maxBytes) {
+      } else if (e.kind === 'file' && lower.endsWith('.md') && lower !== 'readme.md' && e.size <= maxBytes) {
         if (files++ >= maxFiles) { isFull = true; capped = `stopped after ${maxFiles} files` }
         else {
           const text = await $.fs.read(path).catch(() => undefined) // gone or unreadable since the listing

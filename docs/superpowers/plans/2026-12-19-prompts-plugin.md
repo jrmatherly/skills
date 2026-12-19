@@ -375,7 +375,16 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
   - after a force-push to the scratch repository, `/p sync` recovers;
   - with `snippetslab_folder` set to a real folder, one snippet fills.
 
-  In a terminal `claude` session: the same, plus the `;;` typeahead row. Record each result in Outcome.
+  In a terminal `claude` session: the same, plus the `;;` typeahead row.
+
+  Claims in `plugins/prompts/README.md` that still lack a measurement:
+  - a local Desktop session loads a plugin installed from a shell;
+  - `;;name` and `/p send` before the Desktop app attaches to the session;
+  - `/p send` on a prompt whose body holds `;;other`: is the nested one expanded?
+  - `;;` typeahead in the terminal;
+  - `/p draft $ARGUMENTS` fills with each `$ARGUMENTS` kept.
+
+  Record each result in Outcome. Where a result differs from `plugins/prompts/README.md`, fix the README in the same commit.
 - [ ] **Step 3: Push the branch and open the PR** on the owner's go-ahead. The PR's `## Why` opens with the goal. Merge only on "merge it".
 - [ ] **Step 4: Close out.** Move the spec and this plan to `completed/` once the dotfiles plan's last task is done too.
 
@@ -389,3 +398,4 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
 - Task 9 review, 2026-12-19: a press is ignored while another runs (two Sends sent twice); the pane closes before it fills, in case a focused pane's keys refuse the fill; Esc closes it (`closeOnEscape`); Enter on an empty filter fills nothing; the filter needs every typed word and also searches the source; the buttons carry `label`s naming their prompt; a refused fill toasts `fillReply`'s wording; `/p send` and the pane share one `fire` helper. The pane is mounted in tests on all four surfaces. On a mobile app that doesn't draw `Input`, the list shows unfiltered (README, Task 10).
 - Task 9, 2026-12-19: the picker pane (this commit). Fill and Send use the row's own body, so a shadowed row gives its text, not the winner's; a refused pane fill toasts. The kit hands the hook beneath a press's submit without its `consent` (it shows `origin.asUser`), so the consent is asserted on `sendArgs`, which now takes the wording; the Send test fails by timeout when the submit is awaited (checked by mutation). A placed `/p` returns no text. The pane does not redraw when the index changes while it is open.
 - Task 10, 2026-12-19: the plugin README, the root README rows and the `CLAUDE.md` row (this commit). The README follows the code, not Step 1's text: the shell install is `claude plugin marketplace add` then `claude plugin install prompts@jrmatherly-skills`; the options are set through "the plugin's rows in `/config`" (the row labels are unchecked); `/p save` is documented with `text` only, as the no-text form waits on Task 11; the data folder is named `prompts-jrmatherly-skills`, from the sibling folders on this Mac. Not measured live and stated from the code or the docs: the terminal column of the Desktop and terminal table, the `;;` typeahead in a terminal, and a Desktop session loading a shell-installed plugin.
+- Task 10 review, 2026-12-19: the README was corrected against the code (this commit). Moving a scratchpad prompt uses `/p <name> $ARGUMENTS`, as a plain fill removes every `$ARGUMENTS`; Trust says a later push changes what `;;name` and `/p send` send, and that a nested `;;name` expands on a fill-then-send but not inside a `;;name` expansion; the Desktop install leads with the shell route; `/p status` reports the depth and file caps only, and an oversized file is skipped silently. Two code fixes, each with a test: `.md` and `README.md` match in any case, and a blank `refresh_hours` counts as 6, not 0 (tested on the exported `refreshHours`, since the kit refuses a non-number option before the mod loads). The data folder name is documented, not inferred: the plugins reference gives `~/.claude/plugins/data/<id>/`, with each character of the plugin id other than a letter, digit, `_` or `-` replaced by `-`. `claude plugin uninstall --keep-data` and `gh auth setup-git` were checked against their `--help`. Task 11 Step 2 lists the claims still unmeasured.

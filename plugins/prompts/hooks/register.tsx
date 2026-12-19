@@ -15,12 +15,12 @@ const config = (o: PluginOptions): Config => ({
   folder: String(o.folder ?? ''),
   localDir: String(o.local_dir ?? ''),
   snippetslabFolder: String(o.snippetslab_folder ?? ''),
-  refreshHours: refresh(o.refresh_hours),
+  refreshHours: refreshHours(o.refresh_hours),
 })
 
-// A blank, junk or negative value would sync at every start; fall back to the default.
-const refresh = (v: unknown): number => {
-  const n = Number(v ?? 6)
+// Number('') is 0, which would pull only on /p sync; a missing, blank, junk or negative value is the default.
+export const refreshHours = (v: unknown): number => {
+  const n = Number(String(v ?? '').trim() || 6)
   return Number.isFinite(n) && n >= 0 ? n : 6
 }
 
