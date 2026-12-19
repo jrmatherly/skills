@@ -369,6 +369,8 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
   - `please ;;review` sends "please Review";
   - `/p` opens the pane, and Send works while a turn runs;
   - `/p status` shows the sync time;
+  - type a draft, replace it with `/p save draft` and send: if the reply is "Nothing to save", the typed command can't see the draft (the command line replaced it), so drop the no-text form from `/p save` and leave draft saving to the pane;
+  - `/p send review` sends while idle and while a turn runs;
   - after a force-push to the scratch repository, `/p sync` recovers;
   - with `snippetslab_folder` set to a real folder, one snippet fills.
 

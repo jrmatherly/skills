@@ -44,8 +44,13 @@ export async function loadIndex($: EngineInterface, cfg: Config): Promise<Index>
   return { ...merge([scratch, library.entries, snippets.entries]), errors }
 }
 
+let generation = 0
+
+// The latest rebuild to start wins, so a slow older one can't put back an index from before a save.
 export async function rebuildIndex($: EngineInterface, cfg: Config): Promise<void> {
-  index = await loadIndex($, cfg)
+  const mine = ++generation
+  const next = await loadIndex($, cfg)
+  if (mine === generation) index = next
 }
 
 // Toasts a sync error once per new text, and rebuilds only when a sync landed or was forced.
