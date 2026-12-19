@@ -1,3 +1,5 @@
+import type { EngineInterface } from 'claude-code'
+
 export type Source = 'scratch' | 'library' | 'snippetslab'
 export type PromptEntry = {
   name: string // lower-case slug, the key typed after /p or ;;
@@ -6,4 +8,56 @@ export type PromptEntry = {
   source: Source
   body?: string // library and scratch carry it; snippetslab loads it on use
   ref?: string // library: file path; snippetslab: snippet UUID
+}
+
+export const slug = (s: string): string =>
+  s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+
+const unquote = (v: string) => v.trim().replace(/^(["'])(.*)\1$/, '$2')
+
+// Front matter is the block between a leading `---` line and the next one; `aliases` takes a `[a, b]` flow list only.
+export function parseLibraryFile(path: string, text: string): PromptEntry | null {
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  const end = lines[0] === '---' ? lines.indexOf('---', 1) : -1
+  const meta: Record<string, string> = {}
+  for (const line of end > 0 ? lines.slice(1, end) : []) {
+    const at = line.indexOf(':')
+    if (at > 0) meta[line.slice(0, at).trim()] = unquote(line.slice(at + 1))
+  }
+  const name = slug(meta.name ?? path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, ''))
+  if (!name) return null
+  const aliases = (meta.aliases?.match(/^\[(.*)\]$/)?.[1] ?? '').split(',').map(a => slug(unquote(a))).filter(Boolean)
+  const body = end > 0 ? lines.slice(end + 1).join('\n') : lines.join('\n')
+  return { name, aliases, description: meta.description ?? '', source: 'library', body, ref: path }
+}
+
+const LIMITS = { maxDepth: 6, maxFiles: 2000, maxBytes: 256 * 1024 }
+
+// `limits` is for tests; callers take the defaults.
+export async function readLibrary($: Pick<EngineInterface, 'fs'>, roots: string[], limits: Partial<typeof LIMITS> = {}): Promise<{ entries: PromptEntry[]; capped?: string }> {
+  const { maxDepth, maxFiles, maxBytes } = { ...LIMITS, ...limits }
+  const entries: PromptEntry[] = []
+  let files = 0
+  let capped: string | undefined
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    const list = await $.fs.list(dir).catch(() => [])
+    for (const e of list.sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      if (capped) return
+      const path = `${dir}/${e.name}`
+      if (e.kind === 'dir' && !e.name.startsWith('.')) {
+        if (depth < maxDepth) await walk(path, depth + 1)
+        else capped = `stopped at depth ${maxDepth} in ${path}`
+      } else if (e.kind === 'file' && e.name.endsWith('.md') && e.name !== 'README.md' && e.size <= maxBytes) {
+        if (files++ >= maxFiles) capped = `stopped after ${maxFiles} files`
+        else {
+          const text = await $.fs.read(path).catch(() => undefined) // gone or unreadable since the listing
+          const entry = text === undefined ? null : parseLibraryFile(path, text)
+          if (entry) entries.push(entry)
+        }
+      }
+    }
+  }
+  for (const root of roots) await walk(root.replace(/\/+$/, ''), 0)
+  entries.sort((a, b) => (a.ref! < b.ref! ? -1 : a.ref! > b.ref! ? 1 : 0))
+  return capped ? { entries, capped } : { entries }
 }
