@@ -43,3 +43,31 @@ test('readLibrary skips dot-folders, links, README.md and large files, and repor
   expect(capped.entries).toHaveLength(2)
   expect(capped.capped).toContain('2')
 })
+
+test('an empty front matter name falls back to the file name', () => {
+  expect(parseLibraryFile('/r/Foo Bar.md', '---\nname:\n---\nhi')).toEqual(expect.objectContaining({ name: 'foo-bar', body: 'hi' }))
+})
+
+test('a leading BOM and trailing spaces on the --- lines parse', () => {
+  expect(parseLibraryFile('/r/x.md', '\uFEFF---  \nname: review\n--- \t\nbody')).toEqual(expect.objectContaining({ name: 'review', body: 'body' }))
+})
+
+test('readLibrary skips a too-deep folder and keeps walking', async () => {
+  const f = (name: string): FsEntry => ({ name, kind: 'file', size: 2, mtimeMs: 1, isLink: false }) as FsEntry
+  const d = (name: string): FsEntry => ({ name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false }) as FsEntry
+  const tree: Record<string, FsEntry[]> = {
+    '/d': [d('a')],
+    '/d/a': [d('deep'), f('z.md')],
+    '/d/a/deep': [f('x.md')],
+    '/e': [f('w.md')],
+  }
+  const fake = {
+    fs: {
+      list: async (p: string) => { const e = tree[p]; if (!e) throw new Error(`${p} failed: ENOENT`); return e },
+      read: async (p: string) => `body of ${p}`,
+    },
+  } as unknown as Pick<EngineInterface, 'fs'>
+  const out = await readLibrary(fake, ['/d', '/e'], { maxDepth: 1 })
+  expect(out.entries.map((e: { ref?: string }) => e.ref)).toEqual(['/d/a/z.md', '/e/w.md'])
+  expect(out.capped).toContain('depth')
+})

@@ -17,14 +17,15 @@ const unquote = (v: string) => v.trim().replace(/^(["'])(.*)\1$/, '$2')
 
 // Front matter is the block between a leading `---` line and the next one; `aliases` takes a `[a, b]` flow list only.
 export function parseLibraryFile(path: string, text: string): PromptEntry | null {
-  const lines = text.replace(/\r\n/g, '\n').split('\n')
-  const end = lines[0] === '---' ? lines.indexOf('---', 1) : -1
+  const lines = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n')
+  const isFence = (l?: string) => l?.trimEnd() === '---'
+  const end = isFence(lines[0]) ? lines.findIndex((l, i) => i > 0 && isFence(l)) : -1
   const meta: Record<string, string> = {}
   for (const line of end > 0 ? lines.slice(1, end) : []) {
     const at = line.indexOf(':')
     if (at > 0) meta[line.slice(0, at).trim()] = unquote(line.slice(at + 1))
   }
-  const name = slug(meta.name ?? path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, ''))
+  const name = slug(meta.name || path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, ''))
   if (!name) return null
   const aliases = (meta.aliases?.match(/^\[(.*)\]$/)?.[1] ?? '').split(',').map(a => slug(unquote(a))).filter(Boolean)
   const body = end > 0 ? lines.slice(end + 1).join('\n') : lines.join('\n')
@@ -39,16 +40,17 @@ export async function readLibrary($: Pick<EngineInterface, 'fs'>, roots: string[
   const entries: PromptEntry[] = []
   let files = 0
   let capped: string | undefined
+  let isFull = false // the file cap ends the walk; the depth cap only skips that folder
   const walk = async (dir: string, depth: number): Promise<void> => {
     const list = await $.fs.list(dir).catch(() => [])
     for (const e of list.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      if (capped) return
+      if (isFull) return
       const path = `${dir}/${e.name}`
       if (e.kind === 'dir' && !e.name.startsWith('.')) {
         if (depth < maxDepth) await walk(path, depth + 1)
-        else capped = `stopped at depth ${maxDepth} in ${path}`
+        else capped ??= `skipped folders past depth ${maxDepth}, first ${path}`
       } else if (e.kind === 'file' && e.name.endsWith('.md') && e.name !== 'README.md' && e.size <= maxBytes) {
-        if (files++ >= maxFiles) capped = `stopped after ${maxFiles} files`
+        if (files++ >= maxFiles) { isFull = true; capped = `stopped after ${maxFiles} files` }
         else {
           const text = await $.fs.read(path).catch(() => undefined) // gone or unreadable since the listing
           const entry = text === undefined ? null : parseLibraryFile(path, text)
