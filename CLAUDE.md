@@ -23,6 +23,7 @@ A hook refuses Edit and Write on the two generated trees. To take a new upstream
 
 - `scripts/sync-jstack` regenerates jstack and runs `check-jstack`, upstream's Bun tests and two of the tests under `jstack/tests/`. It needs `bun`, `tsc` and the `claude` CLI, and the type-check needs the declarations `/plugin-authoring` writes (README, "Refresh the mod types").
 - `scripts/check-jstack --no-types plugins/jstack` checks the tree as committed, without the type-check. It still needs `claude`.
+- `scripts/check-prompts` after any edit under `plugins/prompts/`: validate, the type-check and `claude plugin test`. `--no-types` skips the type-check, as CI does. It needs `claude`, and the type-check needs `tsc` and the declarations (README, "Refresh the mod types").
 - `scripts/check-resume` after any edit under `plugins/resume/`. It needs `ruby` and `claude`.
 - `scripts/check-marketplace` after any change to a `k8s-*` entry in `.claude-plugin/marketplace.json`. It needs `jq`.
 - `tracker-bots/` has no check. Confirm by eye that the frontmatter parses and `name` matches the folder.

@@ -1,0 +1,69 @@
+#!/bin/bash
+# Check the prompts plugin (plugins/prompts): claude plugin validate, a tsc
+# type-check against the engine's declarations (skipped with --no-types, as CI
+# has none) and its claude plugin test suite.
+# The type lookup and the test copy come from scripts/check-jstack, so one
+# "Refresh the mod types" procedure (README) serves both.
+set -uo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd -P)"
+no_types=false
+if [ "${1:-}" = --no-types ]; then no_types=true; fi
+dir="$root/plugins/prompts"
+fail=0
+bad() { echo "$*" >&2; fail=1; }
+
+claude plugin validate "$dir" > /dev/null 2>&1 || bad "claude plugin validate $dir failed"
+# validate and test do not type-check (GitHub issue #99771), so tsc runs against the engine's own declarations
+have=$(claude --version | cut -d' ' -f1)
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/jstack"
+resolve_types() {
+  if [ -n "${JSTACK_CLAUDE_TYPES:-}" ]; then echo "$JSTACK_CLAUDE_TYPES"; return; fi
+  local found
+  found=$(ls -t "${JSTACK_TYPES_TMP:-/tmp/claude-$(id -u)}"/bundled-skills/"$have"/*/plugin-authoring/types/claude-code.d.ts 2> /dev/null | head -1)
+  if [ -n "$found" ]; then
+    mkdir -p "$cache_dir" && cp "$found" "$cache_dir/claude-code-$have.d.ts"
+    echo "$found"; return
+  fi
+  if [ -f "$cache_dir/claude-code-$have.d.ts" ]; then echo "$cache_dir/claude-code-$have.d.ts"; return; fi
+  ls -t "$cache_dir"/claude-code-*.d.ts 2> /dev/null | head -1
+}
+tsdir=$(mktemp -d)
+trap 'rm -rf "$tsdir"' EXIT
+types=$([ "$no_types" = true ] || resolve_types)
+if [ "$no_types" = true ]; then
+  :
+elif [ ! -f "$types" ]; then
+  if [ -n "${JSTACK_CLAUDE_TYPES:-}" ]; then
+    bad "JSTACK_CLAUDE_TYPES=$types: not found"
+  else
+    bad "claude-code.d.ts for Claude Code $have: not found, run /plugin-authoring once (README, Refresh the mod types)"
+  fi
+elif ! command -v tsc > /dev/null; then
+  bad "tsc: not found (mise install npm:typescript)"
+else
+  echo "check-prompts: declarations from $types" >&2
+  built=$(sed -n '1s/.*Claude Code \([0-9][0-9.]*[0-9]\).*/\1/p' "$types")
+  [ "$built" = "$have" ] || echo "check-prompts: $types is from $built, claude is $have" >&2
+  cat > "$tsdir/tsconfig.json" << JSON
+{
+  "compilerOptions": { "target": "es2023", "lib": ["es2023"], "types": [], "module": "esnext", "moduleResolution": "bundler",
+    "strict": true, "noUncheckedIndexedAccess": true, "noEmit": true, "skipLibCheck": true,
+    "jsx": "react", "jsxFactory": "h", "jsxFragmentFactory": "Fragment" },
+  "include": ["$types", "$dir/hooks", "$dir/types", "$dir/tests"]
+}
+JSON
+  tsc -p "$tsdir/tsconfig.json" || bad "tsc: $dir does not type-check"
+fi
+# A temp copy of the mod's own folders, so nothing else under the plugin reaches claude plugin test
+mkdir "$tsdir/mod"
+for d in .claude-plugin hooks types tests; do
+  if [ ! -d "$dir/$d" ]; then
+    bad "$dir/$d: missing, the mod is incomplete"
+  elif ! cp -R "$dir/$d" "$tsdir/mod/"; then
+    bad "$dir/$d: copy into $tsdir/mod failed"
+  fi
+done
+if [ "$fail" = 0 ]; then
+  out=$(claude plugin test "$tsdir/mod" 2>&1) || bad "claude plugin test failed on $dir"$'\n'"$out"
+fi
+exit $fail
