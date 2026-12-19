@@ -1,0 +1,232 @@
+# prompts
+
+A prompt library for Claude Code. It puts your saved prompts in the prompt box or sends them, in the Desktop Code tab and in the terminal.
+
+- `/p <name>` fills the prompt box with a saved prompt.
+- `;;name` inside a prompt is replaced with the saved prompt when you send.
+- `/p` opens a picker.
+- `/p save` keeps text in a scratchpad.
+
+The prompts are yours. They come from a git repository or a local folder of Markdown files, from the scratchpad, and from one SnippetsLab folder if you name one.
+
+## Install
+
+From a shell:
+
+```shell
+claude plugin marketplace add jrmatherly/skills
+claude plugin install prompts@jrmatherly-skills
+```
+
+To add the marketplace and set an option in the same command:
+
+```shell
+claude plugin install prompts --marketplace jrmatherly/skills --config repo=<url>
+```
+
+In a terminal session, `/plugin install prompts --marketplace jrmatherly/skills` does the same.
+
+In the Desktop app, click **+** next to the prompt box and open the plugin browser (**Add plugins**, or **Plugins** and then **Browse plugins**). A local Desktop session also loads a plugin that you installed from a shell.
+
+Start a new session after the install.
+
+## Configure
+
+Every option is optional. With none set, the plugin has only the scratchpad.
+
+| Option | Title | Default | Meaning |
+| --- | --- | --- | --- |
+| `repo` | Repository | empty | Git URL (https or ssh) of your prompt repository |
+| `branch` | Branch | `main` | Branch of the repository to read |
+| `folder` | Folder | empty | Folder inside the repository that holds the prompts. Empty means the root |
+| `local_dir` | Local folder | empty | A local folder of prompts, read in place. Use it beside `repo` or instead of `repo` |
+| `snippetslab_folder` | SnippetsLab folder | empty | Name of the SnippetsLab folder whose snippets are prompts. Empty turns SnippetsLab off |
+| `refresh_hours` | Refresh hours | `6` | Hours between repository pulls. `0` pulls only on `/p sync`, or when `repo` or `branch` changes. A blank or negative value counts as `6` |
+
+Set the options in one of these ways, then start a new session:
+
+- `/plugin configure prompts@jrmatherly-skills` in a session.
+- The plugin's rows in `/config`.
+- From a shell, with a JSON object of strings on stdin:
+
+  ```shell
+  claude plugin configure prompts@jrmatherly-skills --values-stdin <<< '{"repo":"https://github.com/you/prompts.git","branch":"main"}'
+  ```
+
+### Private repositories
+
+Git runs in the background with every prompt turned off (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, and `ssh -o BatchMode=yes`). A pull that needs you to type something fails, and `/p status` shows the error. Git uses the credentials that the `claude` process inherits:
+
+- **HTTPS with a credential helper.** This is the recommended way. For GitHub, set `gh auth git-credential` as the helper in your machine's git config.
+- **SSH.** The key must be one that your SSH agent offers without a question. An agent that asks for approval on each use may ask on every background pull.
+
+Do not put a token in the URL. [Trust](#trust) says where such a token ends up.
+
+## Write prompts
+
+A prompt is a Markdown file. The file body is the prompt text, with the blank lines around it trimmed.
+
+```markdown
+---
+name: review
+description: Review the diff
+aliases: [cr, rev]
+---
+Review $ARGUMENTS for bugs. Give the file and line of each finding.
+```
+
+**Front matter is optional.** It is the block between a first line of `---` and the next line of `---`. The plugin reads three keys, each on one line:
+
+- `name`: the prompt's name. Without it, the name is the file name without `.md`.
+- `description`: shown in `/p list`, the picker, and the typeahead.
+- `aliases`: other names for the prompt, as a flow list (`[a, b]`). A block list (one `- a` line per alias) is not read.
+
+Values can be quoted. The plugin does not use a YAML parser, so other YAML forms are not read.
+
+**Names are slugs.** A name is lower-cased, and each run of characters other than letters and digits becomes one hyphen. `Code Review.md` is the prompt `code-review`. A file whose name has no letter or digit is skipped. Type a name in any case.
+
+**`$ARGUMENTS`** is replaced with the text that you type after the name in `/p <name> [text]`. The plugin replaces every `$ARGUMENTS` in the body. When the body has no `$ARGUMENTS`, the text is added after a blank line. `;;name` and the picker give no text, so `$ARGUMENTS` becomes empty there.
+
+**Reserved names.** `send`, `save`, `rm`, `sync`, `status`, and `list` are `/p` subcommands. A prompt with one of those names cannot be reached with `/p <name>`. `;;name` and the picker still reach it, and `/p status` lists it.
+
+**What the plugin reads.** It reads every `.md` file under `local_dir` and under `folder` in the repository. It skips these:
+
+- files named `README.md`
+- folders whose names start with a dot
+- symbolic links
+- files larger than 256 KiB
+- folders more than 6 levels below the starting folder
+
+The plugin stops after 2,000 files across both places. `/p status` says when a limit was reached.
+
+An example repository:
+
+```text
+prompts/
+├── README.md               skipped
+├── review.md               the prompt review
+└── writing/
+    ├── tighten.md          the prompt tighten
+    └── Commit Message.md   the prompt commit-message
+```
+
+### When two prompts share a name
+
+The plugin picks one prompt per name and marks the others `(shadowed)` in `/p list` and the picker:
+
+1. A scratchpad prompt wins over a library prompt. A library prompt wins over a SnippetsLab prompt.
+2. In the library, which is `local_dir` and the repository together, the file whose full path sorts first wins.
+3. In SnippetsLab, the title that sorts first wins.
+
+A prompt's own name wins over another prompt's alias.
+
+## Use
+
+### `/p` commands
+
+| Command | What it does |
+| --- | --- |
+| `/p` | Opens the picker |
+| `/p <name> [text]` | Replaces the contents of the prompt box with the expanded prompt. You read it, edit it, and send it yourself |
+| `/p send <name> [text]` | Sends the expanded prompt as your own prompt, without a look. If a turn is running, the prompt is sent when the session is idle |
+| `/p save <name> <text>` | Saves `text` to the scratchpad as `<name>` |
+| `/p rm <name>` | Removes a scratchpad prompt |
+| `/p list` | Prints every prompt with its source and description, shadowed ones marked |
+| `/p sync` | Pulls the repository now and reads every source again |
+| `/p status` | Prints the count of prompts per source, the time of the last repository pull, and any errors |
+
+The replies to `/p` are shown to you and are not added to the conversation that Claude sees.
+
+When `/p <name>` does not find the name, it reads every source again once before it answers `No prompt named <name>.` A file that you added a moment ago is found without a `/p sync`.
+
+When the app refuses the fill, `/p <name>` prints the expanded prompt and tells you to type `;;<name>` in a plain prompt instead.
+
+### `;;name` in a prompt
+
+Type `;;` and a prompt name anywhere in a plain prompt. When you send, the plugin replaces `;;name` with the prompt's text.
+
+```text
+please ;;review
+```
+
+- `;;` must be at the start of the prompt or after a space or a line break. A name starts with a letter or a digit, and any case works.
+- An unknown name stays as typed, and one pop-up message lists every unknown name in the prompt. `;;name` does not read the sources again, so run `/p sync` after you add a file.
+- A slash command line is left alone. `;;name` in the arguments of `/foo` is not expanded.
+- Text inside a fenced code block is still expanded.
+- Text that reaches the session from another session, a background task, or a relay is not expanded.
+
+### The picker
+
+`/p` with nothing after it opens a pane with a filter field and one row per prompt. Each row has the prompt's name, source, and description, and two buttons.
+
+- Type to filter. A row stays when every word that you typed appears in its name, aliases, description, or source. Case does not matter.
+- **Fill** puts that row's prompt in the prompt box. **Send** sends it as your own prompt. Both close the pane.
+- Enter fills the first row that matches. With an empty filter, Enter does nothing.
+- Esc closes the pane.
+- A shadowed row fills or sends its own text, not the text of the prompt that shadows it.
+
+The pane does not update while it is open. Run `/p` again after a save or a sync.
+
+### Desktop and terminal
+
+| Behaviour | Desktop Code tab | Terminal |
+| --- | --- | --- |
+| `/p <name>` and **Fill** | After the app attaches to the session. Before that, `/p <name>` prints the prompt | Yes |
+| The picker | After the app attaches. Before that, `/p` prints the list | Yes |
+| `;;name` on send | Yes, from the start of the session | Yes |
+| `/p send` and **Send** | Yes | Yes |
+| `;;` typeahead | Not drawn | Yes. It matches the start of a name, not aliases |
+
+The Desktop app attaches to a session some time after the session starts. Until then it refuses fills and panes, and the plugin prints text instead.
+
+On a mobile app that does not draw the filter field, the picker lists every prompt, unfiltered.
+
+## Manage
+
+### The scratchpad
+
+The scratchpad holds prompts that you save from a session. The plugin keeps them in its own store on your machine, so they are there in later sessions.
+
+- `/p save draft Look at $ARGUMENTS` saves the text as `draft`. A second save to the same name replaces the first.
+- `/p draft` fills it, and `;;draft` expands it, like any other prompt.
+- `/p rm draft` removes it. `/p rm` removes scratchpad prompts only.
+- A prompt over 64 KiB is refused, and so is a name that is a `/p` subcommand.
+
+A scratchpad prompt shadows a library prompt of the same name. To move a scratchpad prompt into your repository, fill it with `/p <name>`, copy the text into a new `<name>.md` file in the repository, push, run `/p rm <name>`, and then run `/p sync`.
+
+### SnippetsLab
+
+SnippetsLab is a read-only source. The plugin reads it through SnippetsLab's MCP server, which must be connected in Claude Code under the name `snippetslab`.
+
+1. In SnippetsLab, put your prompts in one folder.
+2. Set `snippetslab_folder` to that folder's name.
+3. Start a new session, and run `/p status`. It prints `snippetslab: <count>`, or `snippetslab: not connected (<reason>)`.
+
+Each snippet's title, as a slug, is the prompt's name. The prompt's text is the snippet's fragments, joined with blank lines. The plugin loads that text when you use the prompt, not before. `/p save` never writes to SnippetsLab.
+
+## Maintain
+
+**Update the plugin.** The plugin has no version, so it follows the marketplace repository's commits. Run both commands, then restart Claude Code:
+
+```shell
+claude plugin marketplace update jrmatherly-skills
+claude plugin update prompts@jrmatherly-skills
+```
+
+**Pull your prompts.** A session pulls the repository in the background at its start, when the last pull is older than `refresh_hours` or when `repo` or `branch` changed. The session does not wait for the pull. `/p sync` pulls at once. If another session is in the middle of a pull, `/p sync` says so and you try again in a minute. With no `repo` set, `/p sync` still reads `local_dir`, the scratchpad, and SnippetsLab again.
+
+**Check the state.** `/p status` prints the counts, the last pull time, the last git error, and any limit that the file walk reached. A failed pull also shows once as a pop-up message. The last good copy of the repository stays in use.
+
+**Reset the copy of the repository.** The plugin keeps it in the `library` folder of its data folder, `~/.claude/plugins/data/prompts-jrmatherly-skills/library` for an install from this marketplace. Delete that folder, then run `/p sync`. A force-push to your repository needs no reset: each pull fetches the branch by URL and resets to it.
+
+## Trust
+
+- **A saved prompt is sent as your own words.** `/p send`, **Send**, and `;;name` put the prompt's text in your turn, with the same authority as text that you type. Read a shared or third-party prompts repository before you point the plugin at it.
+- **The plugin never runs a prompt's text.** It runs no shell, and a prompt cannot include another file.
+- **The only program it starts is `git`**, to `init`, `fetch`, and `reset` its copy of your repository. It reads files under `local_dir` and under that copy, and it calls SnippetsLab's `search_snippets` and `get_snippet` tools when `snippetslab_folder` is set.
+- **A token in the repository URL is stored in two places.** The URL is in your Claude Code settings with the other options. After a pull succeeds, the plugin also keeps the URL as given in its own store, to notice when `repo` changes. The plugin hides the credentials in git errors and leaves the URL out of `/p status`, but both stored copies hold the token. Use a credential helper or SSH instead.
+
+## Alternatives
+
+- **Personal skills.** A skill in `~/.claude/skills/<name>/` with `disable-model-invocation: true` is Claude Code's own saved-prompt form. Use one for a prompt that should run shell commands first, which this plugin never does. A skill sends at once and cannot fill the prompt box.
+- **A text expander.** SnippetsLab's Assistant hotkey or a tool such as Raycast pastes a snippet into any app, with no plugin.

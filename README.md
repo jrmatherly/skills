@@ -17,6 +17,7 @@ Companion to [jrmatherly/dotfiles](https://github.com/jrmatherly/dotfiles), whos
 | --- | --- |
 | [`jstack`](plugins/jstack) | Jason's agent workflows: the `j-mode` router and its playbooks, design and review panels (`architect`, `arena`, `interrogate`, `swarm`), `how`/`why` investigations, verification, and 24 `principle-*` skills. Run `/jstack:j-mode`. |
 | [`resume`](plugins/resume) | Resumes and the job search: ATS checks, bullets and metrics, tailoring to a posting, cover letters, LinkedIn, interview prep, offers and negotiation |
+| [`prompts`](plugins/prompts) | A prompt library: `/p <name>` fills the prompt box with a saved prompt, `;;name` expands one on send, and `/p` opens a picker. The prompts come from your own git repository or local folder, a scratchpad, and SnippetsLab. See its [README](plugins/prompts/README.md) |
 | `k8s-*` (14 entries) | Kubernetes troubleshooting from [k8s-servant/k8s-skills](https://github.com/k8s-servant/k8s-skills), fetched from upstream at a pinned commit. See [Kubernetes skills from k8s-servant](#kubernetes-skills-from-k8s-servant) |
 
 ### jstack
@@ -118,6 +119,7 @@ This repo is public: both installers clone it anonymously over HTTPS, no GitHub 
 claude plugin marketplace add jrmatherly/skills
 claude plugin install jstack@jrmatherly-skills
 claude plugin install resume@jrmatherly-skills
+claude plugin install prompts@jrmatherly-skills
 ```
 
 The plugins have no `version`, so updates follow this repo's commits. Refresh the marketplace, then update each plugin, and restart Claude Code:
@@ -126,6 +128,7 @@ The plugins have no `version`, so updates follow this repo's commits. Refresh th
 claude plugin marketplace update jrmatherly-skills
 claude plugin update jstack@jrmatherly-skills
 claude plugin update resume@jrmatherly-skills
+claude plugin update prompts@jrmatherly-skills
 ```
 
 The first command alone only refreshes the catalog: an installed plugin stays on the commit it was installed from.

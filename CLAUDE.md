@@ -12,6 +12,7 @@ Personal Agent Skills plus a Claude Code plugin marketplace (`jrmatherly-skills`
 | `plugins/jstack/` | Generated from pstack (cursor/plugins), at a pinned commit | The inputs in `jstack/`, then `scripts/sync-jstack` |
 | `jstack/` | The fork's inputs: pin, substitutions, patches, the merge helper, tests | Editing it (`.claude/rules/jstack-fork.md`) |
 | `plugins/resume/` | One-time fork, no upstream sync | Editing it, then `scripts/check-resume` |
+| `plugins/prompts/` | Hand-written | Editing it, then `scripts/check-prompts`. Its `README.md` mirrors the code |
 | `tracker-bots/` | Hand-written, for a project tracker's bots (README, "Tracker bot skills") | Editing it. After the merge, update the copy in the tracker (README, "Tracker bot skills") |
 | `k8s-*` entries in `.claude-plugin/marketplace.json` | Upstream k8s-servant/k8s-skills, fetched at the pinned SHA, never copied | The `sha` in each entry, then `scripts/check-marketplace` (README, "Kubernetes skills from k8s-servant") |
 
