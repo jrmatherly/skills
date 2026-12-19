@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import type { On, PromptFillInput, PromptFillResult } from 'claude-code'
-import { fillReply } from '../hooks/register'
+import type { On, PromptFillInput, PromptFillResult, PromptSubmitInput } from 'claude-code'
+import { fillReply, sendArgs } from '../hooks/register'
 
 const REPO = 'https://example.com/prompts.git'
 
@@ -18,15 +18,20 @@ function world(on: On, files: Record<string, string>, fill: PromptFillResult = {
   on('process.hookEnv', () => ({ value: env }))
   on('fs.list', ($, e) => {
     const dir = `${e.path}/`
-    const names = Object.keys(files).filter(p => p.startsWith(dir)).map(p => p.slice(dir.length))
-    if (!names.length) return { deny: 'ENOENT' } as never
-    return { value: names.map(name => ({ name, kind: 'file' as const, size: files[dir + name]!.length, mtimeMs: 0, isLink: false })) }
+    const kids = new Map<string, 'file' | 'dir'>() // the immediate children, so nested paths walk as folders
+    for (const rest of Object.keys(files).filter(p => p.startsWith(dir)).map(p => p.slice(dir.length))) {
+      const at = rest.indexOf('/')
+      kids.set(at < 0 ? rest : rest.slice(0, at), at < 0 ? 'file' : 'dir')
+    }
+    if (!kids.size) return { deny: 'ENOENT' } as never
+    return { value: [...kids].map(([name, kind]) => ({ name, kind, size: files[dir + name]?.length ?? 0, mtimeMs: 0, isLink: false })) }
   })
   on('fs.read', ($, e) => (e.path in files ? { value: files[e.path]! } : ({ deny: 'ENOENT' } as never)))
   on('prompt.fill', ($, e) => { fills.push(e); return fill })
-  on('prompt.submit', ($, e) => { submitted.push(e.text); return { text: e.text } })
+  const submits: PromptSubmitInput[] = []
+  on('prompt.submit', ($, e) => { submitted.push(e.text); submits.push(e); return { text: e.text } })
   on('ui.toast', ($, e) => { toasts.push(e.text ?? ''); return { value: undefined } })
-  return { clock, fills, toasts, specs, submitted, submits: () => submitted.length }
+  return { clock, fills, toasts, specs, submitted, submitEvents: submits, submits: () => submitted.length }
 }
 
 const start = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
@@ -191,4 +196,120 @@ test('an unknown ;;name toasts and passes the text on, and a bare ;; is left alo
   await send($, 'just ;; here')
   expect(w.submitted).toEqual(['try ;;nope and Review', 'just ;; here'])
   expect(w.toasts).toEqual(['prompts: no prompt named ;;nope'])
+})
+
+test('/p save draft with text, then /p draft fills it', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  expect(await p($, 'save draft Look at $ARGUMENTS')).toEqual({ text: 'Saved draft.', isTextDisplayOnly: true })
+  await p($, 'draft auth.ts')
+  expect(w.fills.map(f => f.text)).toEqual(['Look at auth.ts'])
+})
+
+test('/p save with no text saves the current draft', async ($, on) => {
+  const w = world(on, {})
+  on('prompt.read', () => ({ value: { text: 'abc', cursor: 3 } }))
+  await start($)
+  await w.clock.settle()
+  expect((await p($, 'save My_Draft')).text).toBe('Saved my-draft.')
+  await p($, 'my-draft')
+  expect(w.fills.map(f => f.text)).toEqual(['abc'])
+})
+
+test('/p save with nothing to save, or no name, saves nothing', async ($, on) => {
+  const w = world(on, {})
+  on('prompt.read', () => ({ value: { text: '  ', cursor: 0 } }))
+  await start($)
+  await w.clock.settle()
+  expect((await p($, 'save draft')).text).toBe('Nothing to save: the prompt box is empty.')
+  expect((await p($, 'save')).text).toBe('Usage: /p save <name> [text]')
+  expect((await p($, 'list')).text).toBe('No prompts.')
+})
+
+test('/p rm draft removes it', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  await p($, 'save draft x')
+  expect(await p($, 'rm draft')).toEqual({ text: 'Removed draft.', isTextDisplayOnly: true })
+  expect((await p($, 'draft')).text).toBe('No prompt named draft.')
+  expect((await p($, 'rm draft')).text).toBe('No scratch prompt named draft.')
+})
+
+test('/p sync forces a fetch and rebuilds', { options: { repo: REPO } }, async ($, on) => {
+  const files: Record<string, string> = {}
+  const w = world(on, files)
+  let fetches = 0
+  on('process.run', ($, e) => {
+    if (e.argv.includes('fetch')) fetches++
+    if (e.argv.includes('reset') && fetches > 1) files['/data/library/review.md'] = 'Review'
+    return { value: { exitCode: 0, stdout: '', stderr: '' } as never }
+  })
+  await start($)
+  await w.clock.settle()
+  expect(fetches).toBe(1)
+  expect((await p($, 'sync')).text).toBe('Synced.')
+  expect(fetches).toBe(2) // fresh, so only the force fetched
+  await p($, 'review')
+  expect(w.fills.map(f => f.text)).toEqual(['Review'])
+})
+
+test('a new sync error toasts once', { options: { repo: REPO } }, async ($, on) => {
+  const w = world(on, {})
+  on('process.run', ($, e) => ({ value: { exitCode: e.argv.includes('fetch') ? 128 : 0, stdout: '', stderr: 'fatal: no' } as never }))
+  await start($)
+  await w.clock.settle()
+  expect((await p($, 'sync')).text).toBe('Sync failed: git fetch failed (128): fatal: no')
+  expect(w.toasts).toEqual(['prompts: git fetch failed (128): fatal: no'])
+})
+
+test('/p status lists sources, counts, last sync and errors', { options: { repo: REPO, ...LOCAL, snippetslab_folder: 'Prompts' } }, async ($, on) => {
+  const w = world(on, {
+    '/prompts/review.md': 'Review',
+    '/prompts/list.md': 'A prompt named like a subcommand',
+    '/prompts/1/2/3/4/5/6/7/deep.md': 'Too deep',
+  })
+  on('mcp.connect', () => ({ value: { isConnected: false, server: 'snippetslab', reason: 'unlisted' } }) as never)
+  on('process.run', ($, e) => ({ value: { exitCode: e.argv.includes('fetch') ? 128 : 0, stdout: '', stderr: 'fatal: no' } as never }))
+  await start($)
+  await w.clock.settle()
+  await p($, 'save draft x')
+  const out = await p($, 'status')
+  expect(out.isTextDisplayOnly).toBe(true)
+  expect(out.text).toBe([
+    'scratch: 1',
+    'library: 2',
+    'snippetslab: 0',
+    'repo (main): last sync never',
+    'sync: git fetch failed (128): fatal: no',
+    'library: skipped folders past depth 6, first /prompts/1/2/3/4/5/6/7',
+    'snippetslab: not connected (unlisted)',
+    'list: a reserved name, so /p list cannot reach it; ;;list still works',
+  ].join('\n'))
+})
+
+test('/p list prints every entry, marking shadowed ones', { options: LOCAL }, async ($, on) => {
+  const w = world(on, { '/prompts/review.md': '---\ndescription: Review the diff\n---\nReview', '/prompts/x.md': 'X' })
+  await start($)
+  await w.clock.settle()
+  await p($, 'save x mine')
+  const out = await p($, 'list')
+  expect(out).toEqual({
+    text: ['x (scratch)', 'review (library): Review the diff', 'x (library) (shadowed)'].join('\n'),
+    isTextDisplayOnly: true,
+  })
+})
+
+test('/p send review submits with consent and returns at once', { options: LOCAL }, async ($, on) => {
+  expect(sendArgs('review', 'Review auth.ts')).toEqual({ text: 'Review auth.ts', asUser: true, consent: 'Typed /p send review' })
+  const w = world(on, { '/prompts/review.md': 'Review $ARGUMENTS' })
+  await start($)
+  await w.clock.settle()
+  expect(await p($, 'send review auth.ts')).toEqual({ text: 'Sent review.', isTextDisplayOnly: true })
+  await w.clock.settle()
+  // The kit's host check refuses a submit from command.run, so the voided call's catch toasts; live, it is sent.
+  expect(w.toasts).toEqual([expect.stringMatching(/^prompts: send review: .*prompt\.submit/)])
+  expect(w.fills).toEqual([])
+  expect((await p($, 'send nope')).text).toBe('No prompt named nope.')
 })

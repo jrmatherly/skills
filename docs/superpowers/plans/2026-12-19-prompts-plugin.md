@@ -381,3 +381,4 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
 (Filled in as tasks land: task, commit, any difference from the plan.)
 
 - Task 1 Step 6, 2026-12-19: a command's `$.prompt.submit` was sent and answered in both the terminal and Desktop, measured with a standalone `/pprobe` dev mod rather than the plugin's `/p`. `/p send` stays in Task 8.
+- Task 8, 2026-12-19: save, rm, send, sync, status and list on `/p` (this commit; the subject adds `send`, which Task 1 Step 6 kept). The test kit's host check refuses a `$.prompt.submit` from a `command.run` hook, so `/p send`'s consent and `asUser` are asserted on an exported `sendArgs`, and the command test asserts the quick reply and the voided call's toast. `/p status` leaves out the repository URL, which can hold a token.
