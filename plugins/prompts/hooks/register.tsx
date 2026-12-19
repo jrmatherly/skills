@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, PluginOptions, PromptFilled, PromptSubmitArgs, Register } from 'claude-code'
+import type { EngineInterface, PluginOptions, PromptFilled, PromptOrigin, PromptSubmitArgs, Register } from 'claude-code'
 import { expand, find, findTriggers, merge, replaceTriggers } from './expand'
-import { readLibrary, slug, type PromptEntry } from './library'
+import { message, readLibrary, slug, type PromptEntry } from './library'
 import { listScratch, removeScratch, saveScratch } from './scratch'
 import { listSnippets, snippetBody } from './snippetslab'
 import { syncRepo, type SyncResult, type SyncStatus } from './sync'
@@ -19,22 +19,23 @@ const config = (o: PluginOptions): Config => ({
 })
 
 // Number('') is 0, which would pull only on /p sync; a missing, blank, junk or negative value is the default.
+const REFRESH_HOURS = 6 // as plugin.json's default
 export const refreshHours = (v: unknown): number => {
-  const n = Number(String(v ?? '').trim() || 6)
-  return Number.isFinite(n) && n >= 0 ? n : 6
+  const n = Number(String(v ?? '').trim() || REFRESH_HOURS)
+  return Number.isFinite(n) && n >= 0 ? n : REFRESH_HOURS
 }
-
-const message = (x: unknown) => (x instanceof Error ? x.message : String(x))
 
 let index: Index = { entries: [], shadowed: [], errors: [] }
 
+let knownDataDir: string | undefined // fixed for the session; hookEnv also creates the folder each call
 async function dataDir($: EngineInterface): Promise<string> {
+  if (knownDataDir) return knownDataDir
   const dir = (await $.process.hookEnv()).CLAUDE_PLUGIN_DATA
   if (!dir) throw new Error('no plugin data folder')
-  return dir
+  return (knownDataDir = dir)
 }
 
-export async function loadIndex($: EngineInterface, cfg: Config): Promise<Index> {
+async function loadIndex($: EngineInterface, cfg: Config): Promise<Index> {
   const errors: string[] = []
   const roots = cfg.localDir ? [cfg.localDir] : []
   if (cfg.repo) {
@@ -54,7 +55,7 @@ export async function loadIndex($: EngineInterface, cfg: Config): Promise<Index>
 let generation = 0
 
 // The latest rebuild to start wins, so a slow older one can't put back an index from before a save.
-export async function rebuildIndex($: EngineInterface, cfg: Config): Promise<void> {
+async function rebuildIndex($: EngineInterface, cfg: Config): Promise<void> {
   const mine = ++generation
   const next = await loadIndex($, cfg)
   if (mine === generation) index = next
@@ -80,9 +81,9 @@ async function sync($: EngineInterface, cfg: Config, force = false): Promise<Syn
   return status
 }
 
-// Text someone or something else wrote: it must not pull the user's saved prompts in by name.
-// A deny-list, as the origin of a prompt typed in Desktop is unmeasured.
-const FOREIGN = new Set<string | undefined>(['peer', 'peer-send-message', 'projects-relay', 'channel', 'coordinator', 'observer', 'observer-activity', 'task-notification', 'slack-ping', 'auto-continuation'])
+// Only the user's own prompts expand ;;name, so another session's or a task's text can't pull saved prompts in.
+// An allow-list, so a kind a later engine adds stays unexpanded; `unclassified` covers an unmeasured Desktop origin.
+const OWN = new Set<PromptOrigin['kind'] | undefined>([undefined, 'composer', 'bridge', 'sdk', 'scheduled-trigger', 'unclassified', 'plugin'])
 
 const RESERVED = ['send', 'save', 'rm', 'sync', 'status', 'list']
 const PANE = 'prompts'
@@ -164,18 +165,22 @@ async function pick($: EngineInterface, x: PromptEntry, isSend: boolean): Promis
     const text = expand(body.body, '')
     if (isSend) return fire($, x.name, sendArgs(x.name, text, 'Pressed Send on'))
     const filled = await $.prompt.fill({ text, mode: 'replace' })
-    if (!filled.isFilled) $.ui.toast(`prompts: ${fillReply(filled, x.name, text).split('\n\n').pop()}`)
+    if (!filled.isFilled) $.ui.toast(`prompts: ${notFilled(filled, x.name)}`)
   } finally {
     isPicking = false
   }
 }
 
 // The live engine sends a refusal cause; the test kit strips a faked one, so the reply is tested here.
-export function fillReply(filled: Pick<PromptFilled, 'isFilled' | 'refusal'>, name: string, expansion: string): string {
+type Filled = Pick<PromptFilled, 'isFilled' | 'refusal'>
+const notFilled = (filled: Filled, name: string) =>
+  filled.refusal === 'unanswered'
+    ? 'The app did not confirm the fill.' // the text may have landed
+    : `Not filled${filled.refusal ? ` (${filled.refusal})` : ''}. Type ;;${name} in a plain prompt to send it.`
+
+export function fillReply(filled: Filled, name: string, expansion: string): string {
   if (filled.isFilled) return `Filled ${name}.`
-  if (filled.refusal === 'unanswered') return 'The app did not confirm the fill.' // the text may have landed
-  const cause = filled.refusal ? ` (${filled.refusal})` : ''
-  return `${expansion}\n\nNot filled${cause}. Type ;;${name} in a plain prompt to send it.`
+  return filled.refusal === 'unanswered' ? notFilled(filled, name) : `${expansion}\n\n${notFilled(filled, name)}`
 }
 
 export const register: Register = (on, options) => {
@@ -186,8 +191,8 @@ export const register: Register = (on, options) => {
       description: 'Fill, send or manage saved prompts',
       argumentHint: '[name] [text] | list | save | send | rm | sync | status',
     })
-    // The first build runs before the sync, so a slow first build cannot overwrite the index a sync rebuilt.
-    void rebuildIndex($, cfg).then(() => sync($, cfg)).catch(x => $.ui.toast(`prompts: ${message(x)}`))
+    // Side by side: rebuildIndex's generation counter keeps a slow first build from overwriting the sync's rebuild.
+    void Promise.all([rebuildIndex($, cfg), sync($, cfg)]).catch(x => $.ui.toast(`prompts: ${message(x)}`))
     return next(e)
   })
 
@@ -243,12 +248,13 @@ export const register: Register = (on, options) => {
 
   // The engine does not apply a rewrite to a slash command's line, so skip the lookups too.
   on('prompt.submit', async ($, e, next) => {
-    if (e.command || FOREIGN.has(e.origin?.kind)) return next(e)
+    if (e.command || !OWN.has(e.origin?.kind)) return next(e)
     const names = findTriggers(e.text)
     if (!names.length) return next(e)
     const bodies = new Map<string, string>()
     const unknown: string[] = []
     await Promise.all(names.map(async name => {
+      // No reread on a miss, unlike /p: it would walk the library and call SnippetsLab on every send.
       const entry = find(index.entries, slug(name))
       if (!entry) return void unknown.push(`;;${name}`)
       const body = await bodyOf($, entry)

@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { slug, type PromptEntry } from './library'
+import { message, slug, type PromptEntry } from './library'
 
 type Mcp = Pick<EngineInterface, 'mcp'>
 
@@ -14,7 +14,7 @@ async function callTool($: Mcp, tool: string, args: Record<string, unknown>): Pr
     if (r.isError) return { error: text || `${tool} failed` }
     return { value: r.structuredContent ?? JSON.parse(text) }
   } catch (e) {
-    return { error: e instanceof Error ? e.message : String(e) }
+    return { error: message(e) }
   }
 }
 

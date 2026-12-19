@@ -15,6 +15,7 @@ bad() { echo "$*" >&2; fail=1; }
 out=$(claude plugin validate "$dir" 2>&1) || bad "claude plugin validate $dir failed"$'\n'"$out"
 # validate and test do not type-check (GitHub issue #99771), so tsc runs against the engine's own declarations
 have=$(claude --version | cut -d' ' -f1)
+# The temp folder empties after 3 idle days, so a found copy is kept under ~/.cache/jstack too, shared with check-jstack
 cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/jstack"
 resolve_types() {
   if [ -n "${JSTACK_CLAUDE_TYPES:-}" ]; then echo "$JSTACK_CLAUDE_TYPES"; return; fi

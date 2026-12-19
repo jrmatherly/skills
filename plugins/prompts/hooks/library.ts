@@ -10,6 +10,8 @@ export type PromptEntry = {
   ref?: string // library: file path; snippetslab: snippet UUID
 }
 
+export const message = (x: unknown): string => (x instanceof Error ? x.message : String(x))
+
 export const slug = (s: string): string =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
@@ -40,18 +42,17 @@ export async function readLibrary($: Pick<EngineInterface, 'fs'>, roots: string[
   const entries: PromptEntry[] = []
   let files = 0
   let capped: string | undefined
-  let isFull = false // the file cap ends the walk; the depth cap only skips that folder
   const walk = async (dir: string, depth: number): Promise<void> => {
     const list = await $.fs.list(dir).catch(() => [])
     for (const e of list.sort((a, b) => (a.name < b.name ? -1 : 1))) {
-      if (isFull) return
+      if (files > maxFiles) return // the file cap ends the walk; the depth cap only skips that folder
       const path = `${dir}/${e.name}`
       const lower = e.name.toLowerCase()
       if (e.kind === 'dir' && !e.name.startsWith('.')) {
         if (depth < maxDepth) await walk(path, depth + 1)
         else capped ??= `skipped folders past depth ${maxDepth}, first ${path}`
       } else if (e.kind === 'file' && lower.endsWith('.md') && lower !== 'readme.md' && e.size <= maxBytes) {
-        if (files++ >= maxFiles) { isFull = true; capped = `stopped after ${maxFiles} files` }
+        if (files++ >= maxFiles) capped = `stopped after ${maxFiles} files`
         else {
           const text = await $.fs.read(path).catch(() => undefined) // gone or unreadable since the listing
           const entry = text === undefined ? null : parseLibraryFile(path, text)
@@ -62,5 +63,5 @@ export async function readLibrary($: Pick<EngineInterface, 'fs'>, roots: string[
   }
   for (const root of roots) await walk(root.replace(/\/+$/, ''), 0)
   entries.sort((a, b) => (a.ref! < b.ref! ? -1 : a.ref! > b.ref! ? 1 : 0))
-  return capped ? { entries, capped } : { entries }
+  return { entries, capped }
 }
