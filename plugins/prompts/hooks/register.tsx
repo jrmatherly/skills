@@ -1,3 +1,4 @@
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, PromptFilled, PromptSubmitArgs, Register } from 'claude-code'
 import { expand, find, findTriggers, merge, replaceTriggers } from './expand'
 import { readLibrary, slug, type PromptEntry } from './library'
@@ -84,11 +85,15 @@ async function sync($: EngineInterface, cfg: Config, force = false): Promise<Syn
 const FOREIGN = new Set<string | undefined>(['peer', 'peer-send-message', 'projects-relay', 'channel', 'coordinator', 'observer', 'observer-activity', 'task-notification', 'slack-ping', 'auto-continuation'])
 
 const RESERVED = ['send', 'save', 'rm', 'sync', 'status', 'list']
+const PANE = 'prompts'
+const query = atom({ plugin: 'prompts', key: 'query' } as const, '')
 const shown = (text: string) => ({ text, isTextDisplayOnly: true as const })
 const split = (s: string): [string, string] => {
   const [, head = '', tail = ''] = s.trim().match(/^(\S*)\s*([\s\S]*)$/) ?? []
   return [head, tail]
 }
+
+const bodyOf = async ($: EngineInterface, entry: PromptEntry) => (entry.body !== undefined ? { body: entry.body } : snippetBody($, entry.ref ?? ''))
 
 async function resolve($: EngineInterface, cfg: Config, name: string, text: string): Promise<{ entry: PromptEntry; expansion: string } | { error: string }> {
   let entry = find(index.entries, slug(name))
@@ -97,13 +102,14 @@ async function resolve($: EngineInterface, cfg: Config, name: string, text: stri
     entry = find(index.entries, slug(name))
   }
   if (!entry) return { error: `No prompt named ${name}.` }
-  const body = entry.body !== undefined ? { body: entry.body } : await snippetBody($, entry.ref ?? '')
+  const body = await bodyOf($, entry)
   if ('error' in body) return { error: `${name}: ${body.error}` }
   return { entry, expansion: expand(body.body, text) }
 }
 
-// The test kit refuses a submit from command.run (live it is sent, measured), so the input is tested here.
-export const sendArgs = (name: string, expansion: string): PromptSubmitArgs => ({ text: expansion, asUser: true, consent: `Typed /p send ${name}` })
+// The test kit refuses a submit from command.run (live it is sent, measured) and keeps a press's consent from
+// the hook beneath, so the input is tested here.
+export const sendArgs = (name: string, expansion: string, how = 'Typed /p send'): PromptSubmitArgs => ({ text: expansion, asUser: true, consent: `${how} ${name}` })
 
 async function statusText($: EngineInterface, cfg: Config): Promise<string> {
   const s = ((await $.store.get('sync')) ?? {}) as SyncStatus
@@ -120,11 +126,33 @@ async function statusText($: EngineInterface, cfg: Config): Promise<string> {
   ].join('\n')
 }
 
+const line = (x: PromptEntry, isShadowed: boolean) =>
+  `${x.name} (${x.source})${x.description ? `: ${x.description}` : ''}${isShadowed ? ' (shadowed)' : ''}`
+const rows = () => [...index.entries.map(x => ({ x, isShadowed: false })), ...index.shadowed.map(x => ({ x, isShadowed: true }))]
+
 function listText(): string {
-  const line = (x: PromptEntry, isShadowed: boolean) =>
-    `${x.name} (${x.source})${x.description ? `: ${x.description}` : ''}${isShadowed ? ' (shadowed)' : ''}`
-  const lines = [...index.entries.map(x => line(x, false)), ...index.shadowed.map(x => line(x, true))]
+  const lines = rows().map(r => line(r.x, r.isShadowed))
   return lines.length ? lines.join('\n') : 'No prompts.'
+}
+
+const matching = (q: string) => {
+  const words = q.trim().toLowerCase()
+  return rows().filter(r => [r.x.name, ...r.x.aliases, r.x.description].join(' ').toLowerCase().includes(words))
+}
+
+// A pane press fills or sends the entry's own body, so a shadowed row gives its own text, not the winner's.
+async function pick($: EngineInterface, x: PromptEntry, isSend: boolean): Promise<void> {
+  const body = await bodyOf($, x)
+  if ('error' in body) $.ui.toast(`prompts: ${x.name}: ${body.error}`)
+  else if (isSend) {
+    // Not awaited: submit waits for idle, past the press hook's 10 s budget while a turn runs (measured).
+    const fail = (why: string) => $.ui.toast(`prompts: send ${x.name}: ${why}`)
+    void $.prompt.submit(sendArgs(x.name, expand(body.body, ''), 'Pressed Send on')).then(r => { if (r.drop) fail(r.drop) }, e => fail(message(e)))
+  } else {
+    const filled = await $.prompt.fill({ text: expand(body.body, ''), mode: 'replace' })
+    if (!filled.isFilled) $.ui.toast(`prompts: ${x.name} was not filled${filled.refusal ? ` (${filled.refusal})` : ''}`)
+  }
+  await $.ui.close({ id: PANE })
 }
 
 // The live engine sends a refusal cause; the test kit strips a faked one, so the reply is tested here.
@@ -152,8 +180,12 @@ export const register: Register = (on, options) => {
     const [sub, rest] = split(e.args)
     const [name, text] = split(rest)
     switch (sub) {
-      case '':
-        return shown('Usage: /p <name> [text]')
+      case '': {
+        await update($, query, () => '')
+        if ((await $.ui.open({ id: PANE, title: 'Prompts', focus: true })).isPlaced) return {}
+        await $.ui.close({ id: PANE }) // left open, it would appear unasked once the app attaches
+        return shown(listText())
+      }
       case 'save': {
         if (!name) return shown('Usage: /p save <name> [text]')
         if (RESERVED.includes(slug(name))) return shown(`${slug(name)} is a /p subcommand, so /p could not reach it. Pick another name.`)
@@ -206,12 +238,39 @@ export const register: Register = (on, options) => {
     await Promise.all(names.map(async name => {
       const entry = find(index.entries, slug(name))
       if (!entry) return void unknown.push(`;;${name}`)
-      const body = entry.body !== undefined ? { body: entry.body } : await snippetBody($, entry.ref ?? '')
+      const body = await bodyOf($, entry)
       if ('error' in body) return $.ui.toast(`prompts: ;;${name}: ${body.error}`)
       bodies.set(name, expand(body.body, ''))
     }))
     if (unknown.length) $.ui.toast(`prompts: no prompt named ${unknown.join(', ')}`)
     return next({ ...e, text: replaceTriggers(e.text, bodies) })
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Button, Input, Text } = $.ui.resolve(e)
+    const q = await read($, query)
+    const hits = matching(q)
+    return (
+      <Box flexDirection="column" gap={1}>
+        <Input key="q" autoFocus value={q} placeholder="Filter prompts" submitLabel="fill" onInput={v => update($, query, () => v)}
+          onSubmit={v => { const first = matching(v)[0]; return first && pick($, first.x, false) }} />
+        <Box flexDirection="column" gap={1} overflowY="scroll">
+          {!hits.length && <Text dimColor>{index.entries.length ? 'No prompt matches.' : 'No prompts.'}</Text>}
+          {hits.map(({ x, isShadowed }) => {
+            const id = `${x.source}:${x.ref ?? x.name}` // unique: scratch names are, and paths and UUIDs
+            return (
+              <Box flexDirection="row" justifyContent="space-between" gap={1}>
+                <Text>{line(x, isShadowed)}</Text>
+                <Box flexDirection="row" gap={1} flexShrink={0}>
+                  <Button key={`fill:${id}`} variant="primary" onPress={() => pick($, x, false)}>Fill</Button>
+                  <Button key={`send:${id}`} onPress={() => pick($, x, true)}>Send</Button>
+                </Box>
+              </Box>
+            )
+          })}
+        </Box>
+      </Box>
+    )
   })
 
   // Terminal only: Desktop does not draw these rows (measured). The expansion happens on send.

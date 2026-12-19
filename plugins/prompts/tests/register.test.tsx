@@ -29,9 +29,12 @@ function world(on: On, files: Record<string, string>, fill: PromptFillResult = {
   on('fs.read', ($, e) => (e.path in files ? { value: files[e.path]! } : ({ deny: 'ENOENT' } as never)))
   on('prompt.fill', ($, e) => { fills.push(e); return fill })
   const submits: PromptSubmitInput[] = []
-  on('prompt.submit', ($, e) => { submitted.push(e.text); submits.push(e); return { text: e.text } })
+  let isHeld = false // a submit that never answers, as one waiting for idle while a turn runs
+  on('prompt.submit', ($, e) => { submitted.push(e.text); submits.push(e); return isHeld ? new Promise<never>(() => {}) : { text: e.text } })
   on('ui.toast', ($, e) => { toasts.push(e.text ?? ''); return { value: undefined } })
-  return { clock, fills, toasts, specs, submitted, submitEvents: submits, submits: () => submitted.length }
+  const closed: string[] = []
+  on('ui.close', ($, e) => { closed.push(e.id); return { value: undefined } })
+  return { clock, fills, toasts, specs, submitted, submitEvents: submits, submits: () => submitted.length, closed, hold: () => { isHeld = true } }
 }
 
 const start = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
@@ -351,4 +354,85 @@ test('/p save refuses a subcommand name', async ($, on) => {
   await w.clock.settle()
   expect((await p($, 'save List hello')).text).toBe('list is a /p subcommand, so /p could not reach it. Pick another name.')
   expect((await p($, 'list')).text).toBe('No prompts.')
+})
+
+const PANE = {
+  plugin: 'prompts',
+  component: 'Pane',
+  requestId: 'prompts',
+  props: { title: 'Prompts', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} },
+} as const
+const THREE = {
+  '/prompts/review.md': '---\ndescription: Review the diff\n---\nReview',
+  '/prompts/plan.md': '---\ndescription: Plan a change\n---\nPlan',
+  '/prompts/notes.md': 'Notes',
+}
+const REVIEW_KEY = 'library:/prompts/review.md'
+
+test('the pane filters by query on terminal and desktop', { options: LOCAL }, async ($, on) => {
+  const w = world(on, THREE)
+  await start($)
+  await w.clock.settle()
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.findAll({ type: 'Button', key: `fill:${REVIEW_KEY}` })).toHaveLength(1)
+    await ui.input({ key: 'q', text: '', kind: 'change' })
+    expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('fill:'))).toHaveLength(3)
+    await ui.input({ key: 'q', text: 'rev', kind: 'change' })
+    expect((await ui.findAll({ type: 'Button' })).map(b => b.key)).toEqual([`fill:${REVIEW_KEY}`, `send:${REVIEW_KEY}`])
+    expect((await ui.find({ type: 'Text', text: /^review/ }))?.text).toContain('Review the diff')
+    await ui.unmount()
+  }
+})
+
+test('Enter fills the first match', { options: LOCAL }, async ($, on) => {
+  const w = world(on, THREE)
+  await start($)
+  await w.clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.input({ key: 'q', text: 'pla' })
+  expect(w.fills).toEqual([expect.objectContaining({ text: 'Plan', mode: 'replace' })])
+  expect(w.closed).toEqual(['prompts'])
+  await ui.unmount()
+})
+
+test('Fill fills and closes', { options: LOCAL }, async ($, on) => {
+  const w = world(on, THREE)
+  await start($)
+  await w.clock.settle()
+  await p($, 'save review mine') // the shadowed library row fills its own body
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: `fill:${REVIEW_KEY}` })
+  await ui.press({ key: 'fill:scratch:review' })
+  expect(w.fills.map(f => f.text)).toEqual(['Review', 'mine'])
+  expect(w.closed).toEqual(['prompts', 'prompts'])
+  expect(await ui.find({ type: 'Text', text: /shadowed/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('Send submits with consent without awaiting', { options: LOCAL }, async ($, on) => {
+  const w = world(on, THREE)
+  w.hold()
+  await start($)
+  await w.clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: `send:${REVIEW_KEY}` }) // returns although the submit never answers
+  // The kit keeps the consent from the hook beneath, so sendArgs carries that assertion.
+  expect(sendArgs('review', 'Review', 'Pressed Send on')).toEqual({ text: 'Review', asUser: true, consent: 'Pressed Send on review' })
+  expect(w.submitEvents).toEqual([expect.objectContaining({ text: 'Review', origin: expect.objectContaining({ asUser: true }) })])
+  expect(w.closed).toEqual(['prompts'])
+  expect(w.fills).toEqual([])
+  await ui.unmount()
+})
+
+test('/p with the pane not placed prints the list and closes the pane', { options: LOCAL }, async ($, on) => {
+  const w = world(on, THREE)
+  on('ui.open', () => ({ value: { isPlaced: false, reason: 'no-surface' } }) as never)
+  await start($)
+  await w.clock.settle()
+  expect(await p($, '')).toEqual({
+    text: ['notes (library)', 'plan (library): Plan a change', 'review (library): Review the diff'].join('\n'),
+    isTextDisplayOnly: true,
+  })
+  expect(w.closed).toEqual(['prompts'])
 })
