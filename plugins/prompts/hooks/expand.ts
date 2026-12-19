@@ -19,7 +19,7 @@ export const find = (entries: PromptEntry[], name: string): PromptEntry | undefi
 export const expand = (body: string, args: string): string =>
   body.includes('$ARGUMENTS') ? body.split('$ARGUMENTS').join(args) : args ? `${body}\n\n${args}` : body
 
-const TRIGGER = /(^|\s);;([a-z0-9-]+)/g
+const TRIGGER = /(^|\s);;([a-z0-9][a-z0-9-]*)/gi
 
 export const findTriggers = (text: string): string[] =>
   [...new Set(Array.from(text.matchAll(TRIGGER), m => m[2]!))]

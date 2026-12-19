@@ -198,6 +198,24 @@ test('an unknown ;;name toasts and passes the text on, and a bare ;; is left alo
   expect(w.toasts).toEqual(['prompts: no prompt named ;;nope'])
 })
 
+test('unknown ;;names share one toast, ;;----- is not a trigger, and case is ignored', { options: LOCAL }, async ($, on) => {
+  const w = world(on, { '/prompts/review.md': '---\ndescription: d\n---\n\nReview the diff\n' })
+  await start($)
+  await w.clock.settle()
+  await send($, ';;a ;;b ;;----- please ;;Review now')
+  expect(w.submitted).toEqual([';;a ;;b ;;----- please Review the diff now'])
+  expect(w.toasts).toEqual(['prompts: no prompt named ;;a, ;;b'])
+})
+
+test("another session's or a task's text is not expanded", { options: LOCAL }, async ($, on) => {
+  const w = world(on, { '/prompts/review.md': 'Review' })
+  await start($)
+  await w.clock.settle()
+  for (const kind of ['peer', 'task-notification', 'channel'] as const) await $.prompt.submit({ text: `hi ;;review ;;nope`, wait: false, origin: { kind } as never })
+  expect(w.submitted).toEqual(['hi ;;review ;;nope', 'hi ;;review ;;nope', 'hi ;;review ;;nope'])
+  expect(w.toasts).toEqual([])
+})
+
 test('/p save draft with text, then /p draft fills it', async ($, on) => {
   const w = world(on, {})
   await start($)
@@ -312,4 +330,25 @@ test('/p send review submits with consent and returns at once', { options: LOCAL
   expect(w.toasts).toEqual([expect.stringMatching(/^prompts: send review: .*prompt\.submit/)])
   expect(w.fills).toEqual([])
   expect((await p($, 'send nope')).text).toBe('No prompt named nope.')
+})
+
+test('/p sync with only local_dir rereads it, and a miss rebuilds once', { options: LOCAL }, async ($, on) => {
+  const files: Record<string, string> = { '/prompts/review.md': 'Old' }
+  const w = world(on, files)
+  await start($)
+  await w.clock.settle()
+  files['/prompts/review.md'] = 'New'
+  expect((await p($, 'sync')).text).toBe('Reread the prompts (no repository is set).')
+  await p($, 'review')
+  files['/prompts/added.md'] = 'Added'
+  await p($, 'added')
+  expect(w.fills.map(f => f.text)).toEqual(['New', 'Added'])
+})
+
+test('/p save refuses a subcommand name', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  expect((await p($, 'save List hello')).text).toBe('list is a /p subcommand, so /p could not reach it. Pick another name.')
+  expect((await p($, 'list')).text).toBe('No prompts.')
 })

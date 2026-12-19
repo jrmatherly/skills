@@ -16,6 +16,11 @@ test('no front matter: the slugged file name', () => {
   expect(parseLibraryFile('/r/-Code Review-.md', 'hi')).toEqual(expect.objectContaining({ name: 'code-review', description: '', body: 'hi' }))
 })
 
+test('the blank lines around a body are trimmed', () => {
+  expect(parseLibraryFile('/r/review.md', '---\ndescription: d\n---\n\nReview the diff\n')?.body).toBe('Review the diff')
+  expect(parseLibraryFile('/r/review.md', '\n  Keep  inner\n\nlines\n\n')?.body).toBe('Keep  inner\n\nlines')
+})
+
 test('an empty slug is skipped', () => {
   expect(parseLibraryFile('/r/!!!.md', 'hi')).toBeNull()
 })

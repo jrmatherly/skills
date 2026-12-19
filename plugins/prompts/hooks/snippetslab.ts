@@ -33,5 +33,5 @@ export async function snippetBody($: Mcp, uuid: string): Promise<{ body: string 
   const r = await callTool($, 'get_snippet', { snippet_uuid: uuid, ignore_size_limit: true })
   if ('error' in r) return r
   const fragments: { content: string }[] = r.value?.snippet?.fragments ?? []
-  return { body: fragments.map(f => f.content).join('\n\n') }
+  return { body: fragments.map(f => f.content).join('\n\n').trim() }
 }

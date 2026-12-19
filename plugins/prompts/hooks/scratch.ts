@@ -17,7 +17,7 @@ export async function saveScratch($: Store, name: string, body: string): Promise
   const key = slug(name)
   if (!key) return { error: `"${name}" has no letters or digits to name it by.` }
   if (new TextEncoder().encode(body).length > MAX_BYTES) return { error: `"${key}" is over 64 KiB, so it was not saved.` }
-  await $.store.set(PREFIX + key, body)
+  try { await $.store.set(PREFIX + key, body) } catch (x) { return { error: `"${key}" was not saved: ${x instanceof Error ? x.message : String(x)}` } } // the store's own cap
   return entry(key, body)
 }
 

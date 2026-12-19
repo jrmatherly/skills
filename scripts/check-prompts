@@ -12,7 +12,7 @@ dir="$root/plugins/prompts"
 fail=0
 bad() { echo "$*" >&2; fail=1; }
 
-claude plugin validate "$dir" > /dev/null 2>&1 || bad "claude plugin validate $dir failed"
+out=$(claude plugin validate "$dir" 2>&1) || bad "claude plugin validate $dir failed"$'\n'"$out"
 # validate and test do not type-check (GitHub issue #99771), so tsc runs against the engine's own declarations
 have=$(claude --version | cut -d' ' -f1)
 cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/jstack"

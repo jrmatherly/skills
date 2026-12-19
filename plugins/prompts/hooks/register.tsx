@@ -3,7 +3,7 @@ import { expand, find, findTriggers, merge, replaceTriggers } from './expand'
 import { readLibrary, slug, type PromptEntry } from './library'
 import { listScratch, removeScratch, saveScratch } from './scratch'
 import { listSnippets, snippetBody } from './snippetslab'
-import { syncRepo, type SyncStatus } from './sync'
+import { syncRepo, type SyncResult, type SyncStatus } from './sync'
 
 type Config = { repo: string; branch: string; folder: string; localDir: string; snippetslabFolder: string; refreshHours: number }
 type Index = { entries: PromptEntry[]; shadowed: PromptEntry[]; errors: string[] }
@@ -14,8 +14,14 @@ const config = (o: PluginOptions): Config => ({
   folder: String(o.folder ?? ''),
   localDir: String(o.local_dir ?? ''),
   snippetslabFolder: String(o.snippetslab_folder ?? ''),
-  refreshHours: Number(o.refresh_hours ?? 6),
+  refreshHours: refresh(o.refresh_hours),
 })
+
+// A blank, junk or negative value would sync at every start; fall back to the default.
+const refresh = (v: unknown): number => {
+  const n = Number(v ?? 6)
+  return Number.isFinite(n) && n >= 0 ? n : 6
+}
 
 const message = (x: unknown) => (x instanceof Error ? x.message : String(x))
 
@@ -54,10 +60,13 @@ export async function rebuildIndex($: EngineInterface, cfg: Config): Promise<voi
 }
 
 // Toasts a sync error once per new text, and rebuilds only when a sync landed or was forced.
-async function sync($: EngineInterface, cfg: Config, force = false): Promise<SyncStatus> {
-  if (!cfg.repo) return {}
+async function sync($: EngineInterface, cfg: Config, force = false): Promise<SyncResult> {
+  if (!cfg.repo) {
+    if (force) await rebuildIndex($, cfg) // /p sync still rereads local_dir, the scratchpad and SnippetsLab
+    return {}
+  }
   let before: SyncStatus = {}
-  let status: SyncStatus
+  let status: SyncResult
   try {
     before = ((await $.store.get('sync')) ?? {}) as SyncStatus
     status = await syncRepo($, { repo: cfg.repo, branch: cfg.branch, dataDir: await dataDir($), refreshHours: cfg.refreshHours, force })
@@ -70,6 +79,10 @@ async function sync($: EngineInterface, cfg: Config, force = false): Promise<Syn
   return status
 }
 
+// Text someone or something else wrote: it must not pull the user's saved prompts in by name.
+// A deny-list, as the origin of a prompt typed in Desktop is unmeasured.
+const FOREIGN = new Set<string | undefined>(['peer', 'peer-send-message', 'projects-relay', 'channel', 'coordinator', 'observer', 'observer-activity', 'task-notification', 'slack-ping', 'auto-continuation'])
+
 const RESERVED = ['send', 'save', 'rm', 'sync', 'status', 'list']
 const shown = (text: string) => ({ text, isTextDisplayOnly: true as const })
 const split = (s: string): [string, string] => {
@@ -77,8 +90,12 @@ const split = (s: string): [string, string] => {
   return [head, tail]
 }
 
-async function resolve($: EngineInterface, name: string, text: string): Promise<{ entry: PromptEntry; expansion: string } | { error: string }> {
-  const entry = find(index.entries, slug(name))
+async function resolve($: EngineInterface, cfg: Config, name: string, text: string): Promise<{ entry: PromptEntry; expansion: string } | { error: string }> {
+  let entry = find(index.entries, slug(name))
+  if (!entry) {
+    await rebuildIndex($, cfg) // added since the last build: a local file, another session's save, a sync another session ran
+    entry = find(index.entries, slug(name))
+  }
   if (!entry) return { error: `No prompt named ${name}.` }
   const body = entry.body !== undefined ? { body: entry.body } : await snippetBody($, entry.ref ?? '')
   if ('error' in body) return { error: `${name}: ${body.error}` }
@@ -139,6 +156,7 @@ export const register: Register = (on, options) => {
         return shown('Usage: /p <name> [text]')
       case 'save': {
         if (!name) return shown('Usage: /p save <name> [text]')
+        if (RESERVED.includes(slug(name))) return shown(`${slug(name)} is a /p subcommand, so /p could not reach it. Pick another name.`)
         const body = text || (await $.prompt.read()).text.trim()
         if (!body) return shown('Nothing to save: the prompt box is empty.')
         const saved = await saveScratch($, name, body)
@@ -153,8 +171,9 @@ export const register: Register = (on, options) => {
         return shown(`Removed ${slug(name)}.`)
       }
       case 'sync': {
-        if (!cfg.repo) return shown('No repository is set (the repo option).')
         const status = await sync($, cfg, true)
+        if (!cfg.repo) return shown('Reread the prompts (no repository is set).')
+        if (status.isBusy) return shown('Another session is syncing now; its result shows here once it lands. Try /p sync again in a minute.')
         return shown(status.error ? `Sync failed: ${status.error}` : 'Synced.')
       }
       case 'status':
@@ -163,14 +182,15 @@ export const register: Register = (on, options) => {
         return shown(listText())
       case 'send': {
         if (!name) return shown('Usage: /p send <name> [text]')
-        const found = await resolve($, name, text)
+        const found = await resolve($, cfg, name, text)
         if ('error' in found) return shown(found.error)
         // Not awaited: submit waits for idle, past the hook's 10 s budget while a turn runs.
-        void $.prompt.submit(sendArgs(found.entry.name, found.expansion)).catch(x => $.ui.toast(`prompts: send ${found.entry.name}: ${message(x)}`))
+        const fail = (why: string) => $.ui.toast(`prompts: send ${found.entry.name}: ${why}`)
+        void $.prompt.submit(sendArgs(found.entry.name, found.expansion)).then(r => { if (r.drop) fail(r.drop) }, x => fail(message(x)))
         return shown(`Sent ${found.entry.name}.`)
       }
     }
-    const found = await resolve($, sub, rest)
+    const found = await resolve($, cfg, sub, rest)
     if ('error' in found) return shown(found.error)
     const filled = await $.prompt.fill({ text: found.expansion, mode: 'replace' })
     return shown(fillReply(filled, found.entry.name, found.expansion))
@@ -178,17 +198,19 @@ export const register: Register = (on, options) => {
 
   // The engine does not apply a rewrite to a slash command's line, so skip the lookups too.
   on('prompt.submit', async ($, e, next) => {
-    if (e.command) return next(e)
+    if (e.command || FOREIGN.has(e.origin?.kind)) return next(e)
     const names = findTriggers(e.text)
     if (!names.length) return next(e)
     const bodies = new Map<string, string>()
+    const unknown: string[] = []
     await Promise.all(names.map(async name => {
       const entry = find(index.entries, slug(name))
-      if (!entry) return $.ui.toast(`prompts: no prompt named ;;${name}`)
+      if (!entry) return void unknown.push(`;;${name}`)
       const body = entry.body !== undefined ? { body: entry.body } : await snippetBody($, entry.ref ?? '')
       if ('error' in body) return $.ui.toast(`prompts: ;;${name}: ${body.error}`)
       bodies.set(name, expand(body.body, ''))
     }))
+    if (unknown.length) $.ui.toast(`prompts: no prompt named ${unknown.join(', ')}`)
     return next({ ...e, text: replaceTriggers(e.text, bodies) })
   })
 

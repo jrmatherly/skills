@@ -28,7 +28,7 @@ export function parseLibraryFile(path: string, text: string): PromptEntry | null
   const name = slug(meta.name || path.slice(path.lastIndexOf('/') + 1).replace(/\.md$/i, ''))
   if (!name) return null
   const aliases = (meta.aliases?.match(/^\[(.*)\]$/)?.[1] ?? '').split(',').map(a => slug(unquote(a))).filter(Boolean)
-  const body = end > 0 ? lines.slice(end + 1).join('\n') : lines.join('\n')
+  const body = (end > 0 ? lines.slice(end + 1) : lines).join('\n').trim()
   return { name, aliases, description: meta.description ?? '', source: 'library', body, ref: path }
 }
 

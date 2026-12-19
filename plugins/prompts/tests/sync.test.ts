@@ -84,7 +84,7 @@ test('a rejected process.run resolves with an error', async () => {
 
 test('a live claim from another session skips the run', async () => {
   const live = fake({ 'sync-claim': 10 * HOUR - 60_000 })
-  expect(await syncRepo(live.$, opts)).toEqual({})
+  expect(await syncRepo(live.$, opts)).toEqual({ isBusy: true })
   expect(live.calls).toHaveLength(0)
 
   const old = fake({ 'sync-claim': 10 * HOUR - 6 * 60_000 })
