@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, PluginOptions, PromptFilled, PromptOrigin, PromptSubmitArgs, Register } from 'claude-code'
+import type { EngineInterface, PluginOptions, PromptEditInput, PromptFilled, PromptOrigin, PromptSubmitArgs, Register } from 'claude-code'
 import { expand, find, findTriggers, merge, replaceTriggers } from './expand'
 import { message, readLibrary, slug, type PromptEntry } from './library'
 import { listScratch, removeScratch, saveScratch } from './scratch'
@@ -60,6 +60,19 @@ async function loadIndex($: EngineInterface, cfg: Config): Promise<Index> {
 
 let generation = 0
 
+// The draft the person last typed, kept here because typing a command over it empties the box before
+// command.run (measured). Only in memory: never stored or logged.
+let draft = ''
+
+// Text, and not a slash command line; a path such as /etc/hosts is text.
+export const isDraft = (t: string) => t.trim() !== '' && !/^\/[\w:-]*(\s|$)/.test(t)
+
+export function remember(prev: string, e: PromptEditInput, after: string): string {
+  if (e.inputText !== '' && isDraft(after)) return after // typing or pasting
+  if (isDraft(e.text) && !isDraft(after) && (e.inputText !== '' || e.end - e.start > 1)) return e.text // typed over, or cleared in one stroke
+  return prev // a deletion or a move, so backspacing a draft away keeps it whole
+}
+
 // The latest rebuild to start wins, so a slow older one can't put back an index from before a save.
 async function rebuildIndex($: EngineInterface, cfg: Config): Promise<void> {
   const mine = ++generation
@@ -92,9 +105,11 @@ async function sync($: EngineInterface, cfg: Config, force = false): Promise<Syn
 // origin is unmeasured, though the engine also uses it for idle notices and unattested sockets.
 const OWN = new Set<PromptOrigin['kind'] | undefined>([undefined, 'composer', 'bridge', 'sdk', 'scheduled-trigger', 'unclassified'])
 
-const RESERVED = ['send', 'save', 'rm', 'sync', 'status', 'list']
+const RESERVED = ['send', 'save', 'rm', 'sync', 'status', 'list', 'help']
 const PANE = 'prompts'
+const README = 'https://github.com/jrmatherly/skills/tree/main/plugins/prompts'
 const query = atom({ plugin: 'prompts', key: 'query' } as const, '')
+const draftName = atom({ plugin: 'prompts', key: 'draftName' } as const, '')
 const shown = (text: string) => ({ text, isTextDisplayOnly: true as const })
 const split = (s: string): [string, string] => {
   const [, head = '', tail = ''] = s.trim().match(/^(\S*)\s*([\s\S]*)$/) ?? []
@@ -134,6 +149,23 @@ async function statusText($: EngineInterface, cfg: Config): Promise<string> {
   ].join('\n')
 }
 
+// One save for /p save and the pane: the reserved-name check, the store, the rebuild.
+async function save($: EngineInterface, cfg: Config, name: string, body: string, how = ''): Promise<{ text: string; isSaved: boolean }> {
+  if (RESERVED.includes(slug(name))) return { text: `${slug(name)} is a /p subcommand, so /p could not reach it. Pick another name.`, isSaved: false }
+  const saved = await saveScratch($, name, body)
+  if ('error' in saved) return { text: saved.error, isSaved: false }
+  await rebuildIndex($, cfg)
+  return { text: `${saved.isReplaced ? 'Replaced' : 'Saved'} ${saved.name}${how}.`, isSaved: true }
+}
+
+async function helpText($: EngineInterface): Promise<string> {
+  try {
+    const root = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT
+    if (root) return await $.fs.read(`${root}/CHEATSHEET.md`)
+  } catch {} // unreadable: the README has the same help
+  return `The cheat sheet could not be read. See ${README}`
+}
+
 const line = (x: PromptEntry, isShadowed: boolean) =>
   `${x.name} (${x.source})${x.description ? `: ${x.description}` : ''}${isShadowed ? ' (shadowed)' : ''}`
 const rows = () => [...index.entries.map(x => ({ x, isShadowed: false })), ...index.shadowed.map(x => ({ x, isShadowed: true }))]
@@ -158,7 +190,7 @@ function fire($: EngineInterface, name: string, args: PromptSubmitArgs): void {
   void $.prompt.submit(args).then(r => { if (r.drop) fail(r.drop) }, x => fail(message(x)))
 }
 
-let isPicking = false // a second press while the first loads a body would send twice
+let isPicking = false // a second press while the first loads a body would send twice, or a save twice
 
 // A pane press fills or sends the entry's own body, so a shadowed row gives its own text, not the winner's.
 async function pick($: EngineInterface, x: PromptEntry, isSend: boolean): Promise<void> {
@@ -173,6 +205,23 @@ async function pick($: EngineInterface, x: PromptEntry, isSend: boolean): Promis
     if (isSend) return fire($, x.name, sendArgs(x.name, text, 'Pressed Send on'))
     const filled = await $.prompt.fill({ text, mode: 'replace' })
     if (!filled.isFilled) $.ui.toast(`prompts: ${notFilled(filled, x.name)}`)
+  } finally {
+    isPicking = false
+  }
+}
+
+// Saves the box when it holds a draft, else the remembered draft.
+async function saveDraft($: EngineInterface, cfg: Config, name: string): Promise<void> {
+  if (isPicking) return
+  isPicking = true
+  try {
+    if (!name.trim()) return $.ui.toast('prompts: Type a name for the draft first.')
+    const box = (await $.prompt.read()).text
+    const body = isDraft(box) ? box : draft
+    if (!body) return $.ui.toast('prompts: No draft to save. Type one in the prompt box first.')
+    const saved = await save($, cfg, name, body)
+    $.ui.toast(`prompts: ${saved.text}`)
+    if (saved.isSaved) await update($, draftName, () => '')
   } finally {
     isPicking = false
   }
@@ -196,7 +245,7 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'p',
       description: 'Fill, send or manage saved prompts',
-      argumentHint: '[name] [text] | list | save | send | rm | sync | status',
+      argumentHint: '[name] [text] | list | save | send | rm | sync | status | help',
     })
     // Side by side: rebuildIndex's generation counter keeps a slow first build from overwriting the sync's rebuild.
     void Promise.all([rebuildIndex($, cfg), sync($, cfg)]).catch(x => $.ui.toast(`prompts: ${message(x)}`))
@@ -214,13 +263,10 @@ export const register: Register = (on, options) => {
         return shown(listText())
       }
       case 'save': {
-        // The text is required: typing the command replaces the draft, so the box is empty here (measured).
-        if (!name || !text.trim()) return shown('Usage: /p save <name> <text>')
-        if (RESERVED.includes(slug(name))) return shown(`${slug(name)} is a /p subcommand, so /p could not reach it. Pick another name.`)
-        const saved = await saveScratch($, name, text)
-        if ('error' in saved) return shown(saved.error)
-        await rebuildIndex($, cfg)
-        return shown(`Saved ${saved.name}.`)
+        if (!name) return shown('Usage: /p save <name> [text]')
+        if (text.trim()) return shown((await save($, cfg, name, text)).text)
+        if (!draft) return shown('No draft to save. Usage: /p save <name> [text]')
+        return shown((await save($, cfg, name, draft, ` from your draft (${[...draft].length} characters)`)).text)
       }
       case 'rm': {
         if (!name) return shown('Usage: /p rm <name>')
@@ -238,6 +284,8 @@ export const register: Register = (on, options) => {
         return shown(await statusText($, cfg))
       case 'list':
         return shown(listText())
+      case 'help':
+        return shown(await helpText($))
       case 'send': {
         if (!name) return shown('Usage: /p send <name> [text]')
         const found = await resolve($, cfg, name, text)
@@ -255,6 +303,7 @@ export const register: Register = (on, options) => {
   // The engine does not apply a rewrite to a slash command's line, so skip the lookups too.
   on('prompt.submit', async ($, e, next) => {
     if (e.command || !OWN.has(e.origin?.kind)) return next(e)
+    draft = '' // sent, so no longer a draft
     const names = findTriggers(e.text)
     if (!names.length) return next(e)
     const bodies = new Map<string, string>()
@@ -271,9 +320,23 @@ export const register: Register = (on, options) => {
     return next({ ...e, text: replaceTriggers(e.text, bodies) })
   })
 
+  // Every keystroke passes here, so the hook makes no $ calls.
+  on('prompt.edit', async ($, e, next) => {
+    const after = await next(e)
+    draft = remember(draft, e, after.text)
+    return after
+  })
+
+  // An undo or the engine's own write is the person's draft; a recall, another plugin's fill or a clear is not.
+  on('prompt.change', async ($, e, next) => {
+    if (!['history', 'plugin', 'clear'].includes(e.origin.kind) && isDraft(e.text)) draft = e.text
+    return next(e)
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Button, Input, Text } = $.ui.resolve(e)
     const q = await read($, query)
+    const name = await read($, draftName)
     const hits = matching(q)
     return (
       <Box flexDirection="column" gap={1}>
@@ -293,6 +356,11 @@ export const register: Register = (on, options) => {
               </Box>
             )
           })}
+        </Box>
+        <Box flexDirection="row" gap={1}>
+          <Input key="name" value={name} placeholder="Name for the draft" submitLabel="save" onInput={v => update($, draftName, () => v)}
+            onSubmit={v => saveDraft($, cfg, v)} />
+          <Button key="save" label="Save draft" onPress={async () => saveDraft($, cfg, await read($, draftName))}>Save draft</Button>
         </Box>
       </Box>
     )

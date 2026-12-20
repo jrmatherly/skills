@@ -1,6 +1,6 @@
 declare module 'claude-code' {
   interface PluginState {
-    prompts: { query: string }
+    prompts: { query: string; draftName: string }
   }
 }
 

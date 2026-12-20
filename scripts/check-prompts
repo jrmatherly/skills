@@ -55,6 +55,14 @@ else
 JSON
   tsc -p "$tsdir/tsconfig.json" || bad "tsc: $dir does not type-check"
 fi
+# Every /p subcommand, read from RESERVED, has a `/p <name>` line in both docs
+names=$(sed -n "s/^const RESERVED = \[\(.*\)\]/\1/p" "$dir/hooks/register.tsx" | tr -d "',")
+[ -n "$names" ] || bad "$dir/hooks/register.tsx: no RESERVED list found"
+for n in $names; do
+  for doc in README.md CHEATSHEET.md; do
+    grep -q "/p $n\b" "$dir/$doc" || bad "$dir/$doc: no /p $n, a /p subcommand"
+  done
+done
 # A temp copy of the mod's own folders, so nothing else under the plugin reaches claude plugin test
 mkdir "$tsdir/mod"
 for d in .claude-plugin hooks types tests; do

@@ -15,7 +15,7 @@ Asked and answered in the session that wrote this spec. The owner asked for the 
 
 1. **A plugin with a hooks module ("mod"), `plugins/prompts/` in `jrmatherly/skills`**, installable by anyone from the public marketplace. Not part of jstack: jstack's mod draws the step band and nothing else, and a prompt library is a separate concern.
 2. **Each person brings their own prompts.** Plugin options (`userConfig`) name a git repository and branch, a folder inside it, and/or a local folder. Nothing in the plugin names the owner.
-3. **Sources behind one list:** the library (Markdown files), the scratchpad (text saved with `/p save`, kept in the plugin's store), and SnippetsLab (one folder, read-only, off unless named).
+3. **Sources behind one list:** the library (Markdown files), the scratchpad (text or the current draft saved with `/p save` or the pane, kept in the plugin's store), and SnippetsLab (one folder, read-only, off unless named).
 4. **SnippetsLab is read-only.** `/p save` writes to the scratchpad only. SnippetsLab's MCP server can create snippets but cannot edit or delete them, so a scratchpad there could never be tidied.
 5. **Fill, then send yourself.** `/p <name>` puts the prompt in the box. Sending without a look is `/p send <name>`, gated on the probe in plan Task 1.
 6. **Desktop and terminal both.** Every core path works on both. `;;name` typeahead is a terminal extra.
@@ -84,7 +84,8 @@ A name in several sources resolves scratch, then library, then SnippetsLab. With
 - `/p`: opens the picker pane: an `Input` that filters as you type, and per prompt its name, source and description with **Fill** and **Send** buttons. Where the pane is not placed (the app not attached yet, or no surface), the command prints the list instead.
 - `/p <name> [text]`: fills the box with the expanded prompt. When the fill is refused, the command prints the expansion and says `;;<name>` in a plain prompt sends the same text.
 - `/p send <name> [text]`: submits as the person's own prompt (Task 1 gate).
-- `/p save <name> <text>`: saves `text` to the scratchpad. The text is required: typing the command replaces the draft, so a typed command can't read it (measured, plan Task 11).
+- `/p save <name> [text]`: saves `text` to the scratchpad. With no `text` it saves the person's last draft. Typing the command replaces the draft, so the box is empty by then (measured, plan Task 11); a `prompt.edit` hook remembers the draft as it is typed (measured, plan Outcome). The pane's **Save draft** row saves the box, or that draft.
+- `/p help`: prints the plugin's `CHEATSHEET.md`.
 - `/p list`: every entry, shadowed ones marked.
 - `/p rm <name>`: removes a scratchpad entry.
 - `/p sync`: pulls the repository now.

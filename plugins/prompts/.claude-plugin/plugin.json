@@ -3,6 +3,7 @@
   "description": "A prompt library: fill or send saved prompts from a git repository, a local folder, a scratchpad and SnippetsLab, with /p and ;;name",
   "author": { "name": "Jason Matherly" },
   "types": "./types/index.d.ts",
+  "homepage": "https://github.com/jrmatherly/skills/tree/main/plugins/prompts",
   "license": "MIT",
   "userConfig": {
     "repo": { "type": "string", "title": "Repository", "description": "Git URL (https or ssh) of the prompt repository; empty for none", "default": "" },

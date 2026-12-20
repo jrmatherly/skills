@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import type { On, PromptFillInput, PromptFillResult, PromptSubmitInput } from 'claude-code'
-import { fillReply, refreshHours, sendArgs } from '../hooks/register'
+import type { On, PromptChangeInput, PromptEditInput, PromptEditResult, PromptFillInput, PromptFillResult, PromptSubmitInput } from 'claude-code'
+import { fillReply, isDraft, refreshHours, remember, sendArgs } from '../hooks/register'
 
 const REPO = 'https://example.com/prompts.git'
 
@@ -34,8 +34,28 @@ function world(on: On, files: Record<string, string>, fill: PromptFillResult = {
   on('ui.toast', ($, e) => { toasts.push(e.text ?? ''); return { value: undefined } })
   const closed: string[] = []
   on('ui.close', ($, e) => { closed.push(e.id); return { value: undefined } })
-  return { clock, fills, toasts, specs, submitted, submitEvents: submits, submits: () => submitted.length, closed, hold: () => { isHeld = true } }
+  // The prompt box: edits splice into it, and the mod's $.prompt.read sees it.
+  let box = ''
+  let rewrite: PromptEditResult | undefined // a hook beneath that answers with its own box
+  on('prompt.edit', ($, e) => {
+    box = e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end)
+    return rewrite ?? { text: box, cursor: e.start + e.inputText.length }
+  })
+  on('prompt.change', ($, e) => { box = e.text; return { text: e.text } })
+  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
+  return { clock, fills, toasts, specs, submitted, submitEvents: submits, submits: () => submitted.length, closed, hold: () => { isHeld = true }, box: () => box, setBox: (t: string) => { box = t }, rewrite: (r: PromptEditResult) => { rewrite = r } }
 }
+
+// The kit raises prompt.edit and prompt.change, but Engine's types lack them.
+type Box = { edit(e: PromptEditInput): Promise<PromptEditResult>; change(e: PromptChangeInput): Promise<unknown> }
+const box = ($: Engine) => $.prompt as unknown as Box
+const edit = ($: Engine, text: string, start: number, end: number, inputText: string) =>
+  box($).edit({ origin: { kind: 'composer' }, text, cursor: start, start, end, inputText })
+// Types each character at the end of the box, as a person would.
+async function type($: Engine, w: { box: () => string }, s: string) {
+  for (const c of s) await edit($, w.box(), w.box().length, w.box().length, c)
+}
+const change = ($: Engine, text: string, kind: string) => box($).change({ text, cursor: text.length, origin: { kind } as never })
 
 const start = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
 const p = ($: Engine, args: string) =>
@@ -47,7 +67,7 @@ const send = ($: Engine, text: string, command?: { name: string; args: string })
 test('session.start registers p', async ($, on) => {
   const w = world(on, {})
   await start($)
-  expect(w.specs).toContainEqual(expect.objectContaining({ name: 'p', argumentHint: '[name] [text] | list | save | send | rm | sync | status' }))
+  expect(w.specs).toContainEqual(expect.objectContaining({ name: 'p', argumentHint: '[name] [text] | list | save | send | rm | sync | status | help' }))
 })
 
 test('/p review auth.ts fills the expansion', { options: LOCAL }, async ($, on) => {
@@ -240,15 +260,125 @@ test('/p save slugs the name', async ($, on) => {
   expect(w.fills.map(f => f.text)).toEqual(['abc'])
 })
 
-test('/p save with no text, even with a draft in the box, or no name, saves nothing', async ($, on) => {
+test('/p save with no text and no remembered draft, or no name, saves nothing', async ($, on) => {
   const w = world(on, {})
-  on('prompt.read', () => ({ value: { text: 'a draft', cursor: 7 } }))
+  w.setBox('a draft') // in the box, but never typed, so not remembered
   await start($)
   await w.clock.settle()
-  expect((await p($, 'save draft')).text).toBe('Usage: /p save <name> <text>')
-  expect((await p($, 'save draft   ')).text).toBe('Usage: /p save <name> <text>')
-  expect((await p($, 'save')).text).toBe('Usage: /p save <name> <text>')
+  expect((await p($, 'save draft')).text).toBe('No draft to save. Usage: /p save <name> [text]')
+  expect((await p($, 'save draft   ')).text).toBe('No draft to save. Usage: /p save <name> [text]')
+  expect((await p($, 'save')).text).toBe('Usage: /p save <name> [text]')
   expect((await p($, 'list')).text).toBe('No prompts.')
+})
+
+// Steps are [start, end, inputText] splices on the box; returns what the mod remembers.
+function replay(steps: [number, number, string][]): { box: string; mem: string } {
+  let text = ''
+  let mem = ''
+  for (const [start, end, inputText] of steps) {
+    const e: PromptEditInput = { origin: { kind: 'composer' }, text, cursor: start, start, end, inputText }
+    const after = text.slice(0, start) + inputText + text.slice(end)
+    mem = remember(mem, e, after)
+    text = after
+  }
+  return { box: text, mem }
+}
+const keys = (s: string, at = 0): [number, number, string][] => [...s].map((c, i) => [at + i, at + i, c])
+
+test('remember keeps the draft through each way of replacing it', () => {
+  expect(replay([...keys('hello draft'), [0, 11, '/'], ...keys('p save x', 1)]).mem).toBe('hello draft') // select all, type a command
+  expect(replay([...keys('hello'), [4, 5, ''], [3, 4, ''], [2, 3, ''], [1, 2, ''], [0, 1, ''], ...keys('/p save x')]).mem).toBe('hello') // backspaced away
+  expect(replay([...keys('hello world'), [5, 11, ''], [0, 5, ''], ...keys('/p save x')]).mem).toBe('hello') // trimmed, then killed in one stroke
+  expect(replay([...keys('hello world'), [5, 11, ''], [0, 5, '/']]).mem).toBe('hello') // trimmed, then typed over
+  expect(replay(keys('/etc/hosts is broken')).mem).toBe('/etc/hosts is broken')
+  expect(replay([...keys('keep me'), [0, 7, ''], ...keys('/p save x')]).mem).toBe('keep me')
+  expect(replay(keys('/mcp__srv__x arg')).mem).toBe('')
+  expect(replay([...keys('fix it'), ...keys('/p save x ', 0)])).toEqual({ box: '/p save x fix it', mem: 'fix it' }) // a command typed before it
+  expect(replay([[0, 0, 'a\nb\n/c']]).mem).toBe('a\nb\n/c') // a multi-line paste
+  expect([' ', '/p', '/p save x', '/foo:bar baz'].map(isDraft)).toEqual([false, false, false, false])
+  expect(['hi', '/etc/hosts', ' /p'].map(isDraft)).toEqual([true, true, true])
+})
+
+test('a typed draft, then /p save x typed over it, saves the draft and keeps it', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  await type($, w, 'hello draft')
+  await edit($, w.box(), 0, w.box().length, '/')
+  await type($, w, 'p save x')
+  expect(w.box()).toBe('/p save x')
+  expect((await p($, 'save x')).text).toBe('Saved x from your draft (11 characters).')
+  expect((await p($, 'save x')).text).toBe('Replaced x from your draft (11 characters).')
+  await p($, 'x')
+  expect(w.fills.map(f => f.text)).toEqual(['hello draft'])
+})
+
+test('a /path draft is remembered; a command typed over it is not', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  await type($, w, '/etc/hosts is broken')
+  await edit($, w.box(), 0, w.box().length, '')
+  await type($, w, '/p save x')
+  expect((await p($, 'save x')).text).toBe('Saved x from your draft (20 characters).')
+})
+
+test('the edit hook passes on what the hook beneath answered', async ($, on) => {
+  const w = world(on, {})
+  w.rewrite({ text: 'REWRITTEN', cursor: 9, decorations: [] })
+  await start($)
+  await w.clock.settle()
+  expect(await edit($, '', 0, 0, 'a')).toEqual({ text: 'REWRITTEN', cursor: 9, decorations: [] })
+  expect((await p($, 'save x')).text).toBe('Saved x from your draft (9 characters).')
+})
+
+test('a recall, a plugin fill or a clear leaves the memory; dictation and undo set it', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  await change($, 'recalled', 'history')
+  await change($, 'filled', 'plugin')
+  await change($, 'cleared', 'clear')
+  expect((await p($, 'save x')).text).toBe('No draft to save. Usage: /p save <name> [text]')
+  await change($, 'dictated', 'engine')
+  expect((await p($, 'save x')).text).toBe('Saved x from your draft (8 characters).')
+  await change($, 'undone', 'undo')
+  await change($, '/p save y', 'undo')
+  expect((await p($, 'save y')).text).toBe('Saved y from your draft (6 characters).')
+})
+
+test('a plain submit forgets the draft; a command or a foreign submit does not', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  await type($, w, 'mine')
+  await send($, '/p save x', { name: 'p', args: 'save x' })
+  await $.prompt.submit({ text: 'other', wait: false, origin: { kind: 'peer' } as never })
+  expect((await p($, 'save x')).text).toBe('Saved x from your draft (4 characters).')
+  await send($, 'mine')
+  expect((await p($, 'save y')).text).toBe('No draft to save. Usage: /p save <name> [text]')
+})
+
+test('/p save over an existing name says Replaced', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  expect((await p($, 'save x one')).text).toBe('Saved x.')
+  expect((await p($, 'save x two')).text).toBe('Replaced x.')
+})
+
+test('/p help prints the cheat sheet', async ($, on) => {
+  const w = world(on, { '/plugin/CHEATSHEET.md': '# prompts\n/p help' }, undefined, { CLAUDE_PLUGIN_DATA: '/data', CLAUDE_PLUGIN_ROOT: '/plugin' })
+  await start($)
+  await w.clock.settle()
+  expect(await p($, 'help')).toEqual({ text: '# prompts\n/p help', isTextDisplayOnly: true })
+})
+
+test('/p help with no cheat sheet points to the README', async ($, on) => {
+  const w = world(on, {}, undefined, { CLAUDE_PLUGIN_DATA: '/data', CLAUDE_PLUGIN_ROOT: '/plugin' })
+  await start($)
+  await w.clock.settle()
+  expect(await p($, 'help')).toEqual({ text: expect.stringContaining('https://github.com/jrmatherly/skills/tree/main/plugins/prompts'), isTextDisplayOnly: true })
 })
 
 test('/p rm draft removes it', async ($, on) => {
@@ -415,7 +545,7 @@ test('the pane filters by query on every surface', { options: LOCAL }, async ($,
     await ui.input({ key: 'q', text: '', kind: 'change' })
     expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('fill:'))).toHaveLength(3)
     await ui.input({ key: 'q', text: 'rev', kind: 'change' })
-    expect((await ui.findAll({ type: 'Button' })).map(b => b.key)).toEqual([`fill:${REVIEW_KEY}`, `send:${REVIEW_KEY}`])
+    expect((await ui.findAll({ type: 'Button' })).map(b => b.key)).toEqual([`fill:${REVIEW_KEY}`, `send:${REVIEW_KEY}`, 'save'])
     expect((await ui.find({ type: 'Text', text: /^review/ }))?.text).toContain('Review the diff')
     await ui.unmount()
   }
@@ -516,4 +646,59 @@ test('a second press while the first runs sends once', { options: LOCAL }, async
   await Promise.all([ui.press({ key: `send:${REVIEW_KEY}` }), ui.press({ key: `send:${REVIEW_KEY}` })])
   expect(w.submitEvents).toHaveLength(1)
   await ui.unmount()
+})
+
+test('Save draft saves the box, else the remembered draft, then clears the name', { options: LOCAL }, async ($, on) => {
+  const w = world(on, THREE)
+  await start($)
+  await w.clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  w.setBox('in the box')
+  await ui.input({ key: 'name', text: 'boxed', kind: 'change' })
+  await ui.press({ key: 'save' })
+  expect(w.toasts).toEqual(['prompts: Saved boxed.'])
+  expect((await ui.find({ type: 'Input', key: 'name' }))?.props.value).toBe('')
+  expect(await ui.findAll({ type: 'Button', key: 'fill:scratch:boxed' })).toHaveLength(1)
+  await type($, w, ' too')
+  w.setBox('')
+  await ui.input({ key: 'name', text: 'boxed' }) // Enter in the name field
+  expect(w.toasts.at(-1)).toBe('prompts: Replaced boxed.')
+  await p($, 'boxed')
+  expect(w.fills.map(f => f.text)).toEqual(['in the box too'])
+  await ui.unmount()
+})
+
+test('Save draft refuses an empty name, no draft, a reserved name and 64 KiB', { options: LOCAL }, async ($, on) => {
+  const w = world(on, THREE)
+  await start($)
+  await w.clock.settle()
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  w.setBox('text')
+  await ui.press({ key: 'save' })
+  w.setBox('')
+  await ui.input({ key: 'name', text: 'x' })
+  w.setBox('text')
+  await ui.input({ key: 'name', text: 'List' })
+  w.setBox('x'.repeat(64 * 1024 + 1))
+  await ui.input({ key: 'name', text: 'big' })
+  expect(w.toasts).toEqual([
+    'prompts: Type a name for the draft first.',
+    'prompts: No draft to save. Type one in the prompt box first.',
+    'prompts: list is a /p subcommand, so /p could not reach it. Pick another name.',
+    'prompts: "big" is over 64 KiB, so it was not saved.',
+  ])
+  expect((await p($, 'list')).text).not.toContain('scratch')
+  await ui.unmount()
+})
+
+test('the Save draft row mounts on every surface', { options: LOCAL }, async ($, on) => {
+  const w = world(on, THREE)
+  await start($)
+  await w.clock.settle()
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Input', key: 'name' })).toBeDefined()
+    expect((await ui.find({ type: 'Button', key: 'save' }))?.props.label).toBe('Save draft')
+    await ui.unmount()
+  }
 })

@@ -91,7 +91,7 @@ Values can be quoted. The plugin does not use a YAML parser, so other YAML forms
 
 **`$ARGUMENTS`** is replaced with the text that you type after the name in `/p <name> [text]`. The plugin replaces every `$ARGUMENTS` in the body. When the body has no `$ARGUMENTS`, the text is added after a blank line. `;;name` and the picker give no text, so `$ARGUMENTS` becomes empty there.
 
-**Reserved names.** `send`, `save`, `rm`, `sync`, `status`, and `list` are `/p` subcommands. A prompt with one of those names cannot be reached with `/p <name>`. `;;name` and the picker still reach it, and `/p status` lists it.
+**Reserved names.** `send`, `save`, `rm`, `sync`, `status`, `list`, and `help` are `/p` subcommands. A prompt with one of those names cannot be reached with `/p <name>`. `;;name` and the picker still reach it, and `/p status` lists it.
 
 **What the plugin reads.** It reads every `.md` file under `local_dir` and under `folder` in the repository, with the extension in any case. It skips these:
 
@@ -126,6 +126,8 @@ A prompt's own name wins over another prompt's alias.
 
 ## Use
 
+`/p help` prints a one-page cheat sheet of everything below.
+
 ### `/p` commands
 
 | Command | What it does |
@@ -133,11 +135,12 @@ A prompt's own name wins over another prompt's alias.
 | `/p` | Opens the picker |
 | `/p <name> [text]` | Replaces the contents of the prompt box with the expanded prompt. You read it, edit it, and send it yourself |
 | `/p send <name> [text]` | Sends the expanded prompt as your own prompt, without showing it first. If a turn is running, the prompt is sent when the session is idle |
-| `/p save <name> <text>` | Saves `text` to the scratchpad as `<name>` |
+| `/p save <name> [text]` | Saves `text` to the scratchpad as `<name>`. With no `text`, saves your draft (see [Save a draft](#save-a-draft)) |
 | `/p rm <name>` | Removes a scratchpad prompt |
 | `/p list` | Prints every prompt with its source and description, shadowed ones marked |
 | `/p sync` | Pulls the repository now and reads every source again |
 | `/p status` | Prints the count of prompts per source, the time of the last repository pull, and any errors |
+| `/p help` | Prints the cheat sheet |
 
 The replies to `/p` are shown to you and are not added to the conversation that Claude sees.
 
@@ -161,15 +164,33 @@ please ;;review
 
 ### The picker
 
-`/p` with nothing after it opens a pane with a filter field and one row per prompt. Each row has the prompt's name, source, and description, and two buttons.
+`/p` with nothing after it opens a pane with a filter field, one row per prompt, and a **Save draft** row at the bottom. Each prompt row has the prompt's name, source, and description, and two buttons.
 
 - Type to filter. A row stays when every word that you typed appears in its name, aliases, description, or source. Case does not matter.
 - **Fill** puts that row's prompt in the prompt box. **Send** sends it as your own prompt. Both close the pane.
+- **Save draft**, at the bottom, saves the text in the prompt box under the name in the field next to it. When the box is empty, it saves your last draft. Enter in the name field does the same. The pane stays open and shows the new row.
 - Enter fills the first row that matches. With an empty filter, Enter does nothing.
 - In the terminal, Esc closes the pane. In Desktop the pane is a tab: close it with the tab's ×.
 - A shadowed row fills or sends its own text, not the text of the prompt that shadows it.
 
-The pane does not update on its own. Run `/p` again after a save or a sync.
+The pane does not update on its own after `/p save` or `/p sync`. Run `/p` again.
+
+### Save a draft
+
+Typing `/p save <name>` in the prompt box replaces the draft that was there, so the command can't read the box. Instead, the plugin remembers the last draft that you typed or pasted in this session, and `/p save <name>` with no text saves that draft. The reply gives its size: `Saved <name> from your draft (<n> characters).`
+
+- **Desktop.** Select all the text in the prompt box, then type `/p save <name>` over it and send.
+- **Terminal.** The terminal's prompt box has no selection. Press Ctrl+U to clear the line, then type `/p save <name>` and send.
+- **Either one.** Run `/p`, type a name in the field next to **Save draft**, and press **Save draft**. The pane saves the text in the box, so the draft stays where it is.
+
+What counts as a draft:
+
+- Text that you send is no longer a draft. After a send, `/p save <name>` answers `No draft to save.` until you type another.
+- A slash command line is not a draft. A line that starts with a path, such as `/etc/hosts is broken`, is.
+- A prompt recalled with the up arrow, a fill from a plugin, and a cleared box leave the remembered draft as it was.
+- Backspacing a draft away one character at a time keeps the whole draft.
+
+The draft is kept in memory only. It is never written to disk, and it is gone when the session ends.
 
 ### Desktop and terminal
 
@@ -191,9 +212,10 @@ On a mobile app that does not draw the filter field, the picker lists every prom
 
 The scratchpad holds prompts that you save from a session. The plugin keeps them in its own store on your machine, so they are there in later sessions.
 
-- `/p save draft Look at $ARGUMENTS` saves the text as `draft`. A second save to the same name replaces the first.
+- `/p save draft Look at $ARGUMENTS` saves the text as `draft`. A second save to the same name replaces the first, and the reply says `Replaced draft.`
 - `/p draft` fills it, and `;;draft` expands it, like any other prompt.
 - `/p rm draft` removes it. `/p rm` removes scratchpad prompts only.
+- `/p save draft` with no text saves your current draft (see [Save a draft](#save-a-draft)).
 - A prompt over 64 KiB is refused, and so is a name that is a `/p` subcommand.
 
 A scratchpad prompt shadows a library prompt of the same name. To move a scratchpad prompt into your repository, fill it with `/p <name> $ARGUMENTS`, which keeps each `$ARGUMENTS` in place. Copy the text into a new `<name>.md` file in the repository. If the prompt had no `$ARGUMENTS`, delete the `$ARGUMENTS` line that the fill added at the end. Push, run `/p rm <name>`, and then run `/p sync`.

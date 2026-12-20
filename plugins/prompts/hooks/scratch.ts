@@ -13,12 +13,16 @@ export async function listScratch($: Store): Promise<PromptEntry[]> {
   return keys.flatMap((k, i) => (typeof bodies[i] === 'string' ? [entry(k.slice(PREFIX.length), bodies[i] as string)] : []))
 }
 
-export async function saveScratch($: Store, name: string, body: string): Promise<PromptEntry | { error: string }> {
+export async function saveScratch($: Store, name: string, body: string): Promise<(PromptEntry & { isReplaced: boolean }) | { error: string }> {
   const key = slug(name)
   if (!key) return { error: `"${name}" has no letters or digits to name it by.` }
   if (new TextEncoder().encode(body).length > MAX_BYTES) return { error: `"${key}" is over 64 KiB, so it was not saved.` }
-  try { await $.store.set(PREFIX + key, body) } catch (x) { return { error: `"${key}" was not saved: ${message(x)}` } } // the store's own cap
-  return entry(key, body)
+  let isReplaced: boolean
+  try {
+    isReplaced = typeof (await $.store.get(PREFIX + key)) === 'string'
+    await $.store.set(PREFIX + key, body)
+  } catch (x) { return { error: `"${key}" was not saved: ${message(x)}` } } // the store's own cap
+  return { ...entry(key, body), isReplaced }
 }
 
 export async function removeScratch($: Store, name: string): Promise<boolean> {
