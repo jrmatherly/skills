@@ -251,9 +251,15 @@ const notFilled = (filled: Filled, name: string) =>
     ? 'The app did not confirm the fill.' // the text may have landed
     : `Not filled${filled.refusal ? ` (${filled.refusal})` : ''}. Type ;;${name} in a plain prompt to send it.`
 
+// Shown as typed, for copying: the fence is longer than any backtick run in the text.
+const fenced = (text: string) => {
+  const fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map(r => r.length + 1)))
+  return `${fence}\n${text}\n${fence}`
+}
+
 export function fillReply(filled: Filled, name: string, expansion: string): string {
   if (filled.isFilled) return `Filled ${name}.`
-  return filled.refusal === 'unanswered' ? notFilled(filled, name) : `${expansion}\n\n${notFilled(filled, name)}`
+  return filled.refusal === 'unanswered' ? notFilled(filled, name) : `${fenced(expansion)}\n\n${notFilled(filled, name)}`
 }
 
 export const register: Register = (on, options) => {
@@ -280,13 +286,13 @@ export const register: Register = (on, options) => {
         return shown(listText())
       }
       case 'save': {
-        if (!name) return shown('Usage: /p save <name> [text]')
+        if (!name) return shown('Usage: `/p save <name> [text]`')
         if (text.trim()) return shown((await save($, cfg, name, text)).text)
-        if (!draft) return shown('No draft to save. Usage: /p save <name> [text]')
+        if (!draft) return shown('No draft to save. Usage: `/p save <name> [text]`')
         return shown((await save($, cfg, name, draft, ` from your draft (${[...draft].length} characters)`)).text)
       }
       case 'rm': {
-        if (!name) return shown('Usage: /p rm <name>')
+        if (!name) return shown('Usage: `/p rm <name>`')
         if (!(await removeScratch($, name))) return shown(`No scratch prompt named ${name}.`)
         await rebuildIndex($, cfg)
         return shown(`Removed ${slug(name)}.`)
@@ -304,7 +310,7 @@ export const register: Register = (on, options) => {
       case 'help':
         return shown(await helpText($))
       case 'send': {
-        if (!name) return shown('Usage: /p send <name> [text]')
+        if (!name) return shown('Usage: `/p send <name> [text]`')
         const found = await resolve($, cfg, name, text)
         if ('error' in found) return shown(found.error)
         fire($, found.entry.name, sendArgs(found.entry.name, found.expansion))
