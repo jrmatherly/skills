@@ -91,7 +91,7 @@ Values can be quoted. The plugin does not use a YAML parser, so other YAML forms
 
 **`$ARGUMENTS`** is replaced with the text that you type after the name in `/p <name> [text]`. The plugin replaces every `$ARGUMENTS` in the body. When the body has no `$ARGUMENTS`, the text is added after a blank line. `;;name` and the picker give no text, so `$ARGUMENTS` becomes empty there.
 
-**Prompts that start with a slash command.** A body can start with a command, such as `/jstack:land $ARGUMENTS`. Fill it with `/p <name>`, which puts the command at the start of the box. `;;name` puts the text where you typed it, inside a prompt you send.
+**Prompts that start with a slash command.** A body can start with a command, such as `/jstack:land $ARGUMENTS`. Fill it with `/p <name>`, which puts the command at the start of the box. `/p send` and **Send** fill such a prompt too, and say so: a command a plugin sends, or runs with `$.command.run`, from inside `/p` enters nothing (measured in Desktop), so the prompt box is the only place it runs from. `;;name` puts the text where you typed it, inside a prompt you send.
 
 **Reserved names.** `send`, `save`, `rm`, `sync`, `status`, `list`, and `help` are `/p` subcommands. A prompt with one of those names cannot be reached with `/p <name>`. `;;name` and the picker still reach it, and `/p status` lists it.
 
@@ -136,7 +136,7 @@ A prompt's own name wins over another prompt's alias.
 | --- | --- |
 | `/p` | Opens the picker |
 | `/p <name> [text]` | Replaces the contents of the prompt box with the expanded prompt. You read it, edit it, and send it yourself |
-| `/p send <name> [text]` | Sends the expanded prompt as your own prompt, without showing it first. If a turn is running, the prompt is sent when the session is idle |
+| `/p send <name> [text]` | Sends the expanded prompt as your own prompt, without showing it first. If a turn is running, the prompt is sent when the session is idle. A prompt that starts with a slash command is filled into the box instead, for you to press Enter |
 | `/p save <name> [text]` | Saves `text` to the scratchpad as `<name>`. With no `text`, saves your draft (see [Save a draft](#save-a-draft)) |
 | `/p rm <name>` | Removes a scratchpad prompt |
 | `/p list` | Prints every prompt with its source and description, shadowed ones marked |
@@ -169,7 +169,7 @@ please ;;review
 `/p` with nothing after it opens a pane with a filter field, one row per prompt, and a **Save draft** row at the bottom. Each prompt row has the prompt's name, source, and description, and two buttons.
 
 - Type to filter. A row stays when every word that you typed appears in its name, aliases, description, or source. Case does not matter.
-- **Fill** puts that row's prompt in the prompt box. **Send** sends it as your own prompt. Both close the pane.
+- **Fill** puts that row's prompt in the prompt box. **Send** sends it as your own prompt, or fills it when it starts with a slash command. Both close the pane.
 - **Save draft**, at the bottom, saves the text in the prompt box under the name in the field next to it. When the box is empty, it saves your last draft. Enter in the name field does the same. The pop-up says which one it saved and how many characters. The pane stays open, shows the new row and clears the name.
 - Enter fills the first row that matches. With an empty filter, Enter does nothing.
 - In the terminal, Esc closes the pane. In Desktop the pane is a tab: close it with the tab's ×.

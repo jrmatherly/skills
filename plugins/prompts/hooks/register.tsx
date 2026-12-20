@@ -66,6 +66,9 @@ let draft = ''
 
 // Text, and not a slash command line; a path such as /etc/hosts is text.
 export const isDraft = (t: string) => t.trim() !== '' && !/^\/[\w:-]*(\s|$)/.test(t)
+// A plugin's submit or $.command.run of `/name …` from a /p hook enters nothing, silently (measured in Desktop), so such a prompt is filled for Enter instead.
+const isCommand = (t: string) => /^\/[\w:-]+(\s|$)/.test(t.trimStart())
+const filledCommand = (name: string) => `${name} starts with a slash command, which only runs from the prompt box, so it is there now. Press Enter to run it.`
 
 export function remember(prev: string, e: PromptEditInput, after: string): string {
   if (e.inputText !== '' && isDraft(after)) return after // typing or pasting
@@ -222,9 +225,10 @@ async function pick($: EngineInterface, x: PromptEntry, isSend: boolean): Promis
     // Closed first: a focused pane holds the keys, which may refuse the fill as a dialog's.
     await $.ui.close({ id: PANE })
     const text = expand(body.body, '')
-    if (isSend) return fire($, x.name, sendArgs(x.name, text, 'Pressed Send on'))
+    if (isSend && !isCommand(text)) return fire($, x.name, sendArgs(x.name, text, 'Pressed Send on'))
     const filled = await $.prompt.fill({ text, mode: 'replace' })
     if (!filled.isFilled) $.ui.toast(`${notFilled(filled, x.name)}`)
+    else if (isSend) $.ui.toast(filledCommand(x.name))
   } finally {
     isPicking = false
   }
@@ -317,6 +321,10 @@ export const register: Register = (on, options) => {
         if (!name) return shown('Usage: `/p send <name> [text]`')
         const found = await resolve($, cfg, name, text)
         if ('error' in found) return shown(found.error)
+        if (isCommand(found.expansion)) {
+          const filled = await $.prompt.fill({ text: found.expansion, mode: 'replace' })
+          return shown(filled.isFilled ? filledCommand(found.entry.name) : fillReply(filled, found.entry.name, found.expansion))
+        }
         fire($, found.entry.name, sendArgs(found.entry.name, found.expansion))
         return shown(`Sent ${found.entry.name}.`)
       }
