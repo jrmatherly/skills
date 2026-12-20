@@ -21,7 +21,7 @@ Every source becomes the same `PromptEntry`, so the commands, the trigger and th
 
 **Tech Stack:** TypeScript hooks module for Claude Code 2.1.352 (`claude-code` and `claude-code/testing` types), `claude plugin validate`, `claude plugin test`, `tsc`, bash, GitHub Actions.
 
-**Spec:** [`docs/superpowers/specs/2026-12-19-prompt-library.md`](../specs/2026-12-19-prompt-library.md). Read its "Owner's decisions" and "Measured" sections in full before starting. A task that contradicts a decision is wrong.
+**Spec:** [`docs/superpowers/specs/completed/2026-12-19-prompt-library.md`](../../specs/completed/2026-12-19-prompt-library.md). Read its "Owner's decisions" and "Measured" sections in full before starting. A task that contradicts a decision is wrong.
 
 ## Global Constraints
 
@@ -385,8 +385,8 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
   - `/p draft $ARGUMENTS` fills with each `$ARGUMENTS` kept.
 
   Record each result in Outcome. Where a result differs from `plugins/prompts/README.md`, fix the README in the same commit.
-- [ ] **Step 3: Push the branch and open the PR** on the owner's go-ahead. The PR's `## Why` opens with the goal. Merge only on "merge it".
-- [ ] **Step 4: Close out.** Move the spec and this plan to `completed/` once the dotfiles plan's last task is done too.
+- [x] **Step 3: Push the branch and open the PR** on the owner's go-ahead. The PR's `## Why` opens with the goal. Merge only on "merge it".
+- [x] **Step 4: Close out.** Move the spec and this plan to `completed/` once the dotfiles plan's last task is done too.
 
 ## Outcome
 
@@ -407,3 +407,4 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
 - Draft-save review, 2026-12-19 (this commit): a kill that empties the box now keeps the remembered draft when the killed text is part of it, so a multi-line draft cleared with Ctrl+U line by line, Ctrl+W twice, or backspace in bursts keeps the whole draft (it kept only the last remnant); a recall that you then edit or clear still becomes the memory, as the README now says. Only a composer, unclassified or unstamped submit forgets the draft, so a scheduled, SDK or bridge turn keeps it. The pane's **Save draft** pop-up says whether it saved the prompt box or the last draft, and its size. `/p help` reads `${$.plugin.root}/CHEATSHEET.md`, since `hookEnv` also creates the data folder and can fail for an unrelated reason. The cheat sheet is cut from 61 to 46 lines, with `/p status` on one line; the "Either one" recipe in both docs clears the box first, as typing `/p` replaces the draft; the pane staying open after a save, and a long paste saving as its placeholder, are marked unmeasured. Tests 87 to 89. Accepted as they are: a dotted command name (`/a.b`) counts as a draft, and a Save pressed while a Fill or Send loads is dropped.
 - Draft-save live check, 2026-12-19, Desktop: `/p help` printed CHEATSHEET.md through `$.plugin.root` and Desktop renders its Markdown; `/p save d1` over a selected draft replied "Saved d1 from your draft (13 characters)."; with the picker tab open, Save draft saved `d2` from the prompt box (13 characters), cleared the name and showed the new row; Fill on `d1` filled it. Desktop prefixes a plugin's toasts with its name, so the plugin's own `prompts:` prefix doubled ("prompts: prompts: Saved d2…"); toasts no longer carry it. Still unmeasured: the terminal path of this build, a stashed draft, a long collapsed paste, typing lag.
 - PR review, 2026-12-19 (this commit): `/p` replies `/p failed: <cause>` when its hook throws, and the `;;` hook fails open by an explicit `.catch`; a failing scratchpad no longer empties the index, and `/p status` shows `scratch: <cause>`; a library file read that fails for a reason other than ENOENT shows as `cannot read <path>: <cause>`, and a root that can't be listed carries its cause; an empty library, scratch or SnippetsLab body fills, sends and expands nothing and says `<name> is empty` (SnippetsLab: `the snippet has no text`); a SnippetsLab reply that isn't JSON says `<tool> returned no JSON`. New tests also cover a stored sync whose next fetch fails, the rebuild generation guard (it fails with the guard removed, checked by mutation) and each allowed `;;` origin. The `world` helper takes `false` for `stored` so a test can answer the store itself, since the kit refuses a second `store.*` hook. Not changed: the race between `/p rm`'s read and its delete, which `ifVersion` already makes safe. Tests 89 to 99.
+- Close-out, 2026-12-19: merged as jrmatherly/skills#19 (`c5ec6a4`). The dotfiles bootstrap plan finished the same day: on the owner's Mac, setup installed the plugin with the owner's repository and a second run reported it unchanged. The spec and this plan moved to `completed/`.

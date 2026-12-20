@@ -19,6 +19,7 @@
 - `please ;;review` sends "please " and the text of `review`.
 - `;;` goes at the start, or after a space or a line break. Case does not matter.
 - An unknown name stays as typed, and a pop-up lists it. A slash command line is left alone.
+- A prompt that starts with a slash command, such as `/jstack:land`, belongs at the start of the box: fill it with `/p <name>`.
 
 ## The picker
 
