@@ -69,7 +69,10 @@ export const isDraft = (t: string) => t.trim() !== '' && !/^\/[\w:-]*(\s|$)/.tes
 
 export function remember(prev: string, e: PromptEditInput, after: string): string {
   if (e.inputText !== '' && isDraft(after)) return after // typing or pasting
-  if (isDraft(e.text) && !isDraft(after) && (e.inputText !== '' || e.end - e.start > 1)) return e.text // typed over, or cleared in one stroke
+  if (isDraft(e.text) && !isDraft(after)) {
+    if (e.inputText !== '') return e.text // typed over
+    if (e.end - e.start > 1) return prev.includes(e.text) ? prev : e.text // a kill; the last of several keeps the whole draft
+  }
   return prev // a deletion or a move, so backspacing a draft away keeps it whole
 }
 
@@ -104,6 +107,8 @@ async function sync($: EngineInterface, cfg: Config, force = false): Promise<Syn
 // An allow-list, so a kind a later engine adds stays unexpanded. `unclassified` is allowed because Desktop's typed-prompt
 // origin is unmeasured, though the engine also uses it for idle notices and unattested sockets.
 const OWN = new Set<PromptOrigin['kind'] | undefined>([undefined, 'composer', 'bridge', 'sdk', 'scheduled-trigger', 'unclassified'])
+// Only a send from this box ends the draft; a scheduled, SDK or bridge turn didn't come from it.
+const FROM_BOX = new Set<PromptOrigin['kind'] | undefined>([undefined, 'composer', 'unclassified'])
 
 const RESERVED = ['send', 'save', 'rm', 'sync', 'status', 'list', 'help']
 const PANE = 'prompts'
@@ -160,8 +165,7 @@ async function save($: EngineInterface, cfg: Config, name: string, body: string,
 
 async function helpText($: EngineInterface): Promise<string> {
   try {
-    const root = (await $.process.hookEnv()).CLAUDE_PLUGIN_ROOT
-    if (root) return await $.fs.read(`${root}/CHEATSHEET.md`)
+    return await $.fs.read(`${$.plugin.root}/CHEATSHEET.md`)
   } catch {} // unreadable: the README has the same help
   return `The cheat sheet could not be read. See ${README}`
 }
@@ -217,9 +221,10 @@ async function saveDraft($: EngineInterface, cfg: Config, name: string): Promise
   try {
     if (!name.trim()) return $.ui.toast('prompts: Type a name for the draft first.')
     const box = (await $.prompt.read()).text
-    const body = isDraft(box) ? box : draft
+    const isBox = isDraft(box)
+    const body = isBox ? box : draft
     if (!body) return $.ui.toast('prompts: No draft to save. Type one in the prompt box first.')
-    const saved = await save($, cfg, name, body)
+    const saved = await save($, cfg, name, body, ` from ${isBox ? 'the prompt box' : 'your last draft'} (${[...body].length} characters)`)
     $.ui.toast(`prompts: ${saved.text}`)
     if (saved.isSaved) await update($, draftName, () => '')
   } finally {
@@ -303,7 +308,7 @@ export const register: Register = (on, options) => {
   // The engine does not apply a rewrite to a slash command's line, so skip the lookups too.
   on('prompt.submit', async ($, e, next) => {
     if (e.command || !OWN.has(e.origin?.kind)) return next(e)
-    draft = '' // sent, so no longer a draft
+    if (FROM_BOX.has(e.origin?.kind)) draft = '' // sent, so no longer a draft
     const names = findTriggers(e.text)
     if (!names.length) return next(e)
     const bodies = new Map<string, string>()

@@ -288,7 +288,10 @@ const keys = (s: string, at = 0): [number, number, string][] => [...s].map((c, i
 test('remember keeps the draft through each way of replacing it', () => {
   expect(replay([...keys('hello draft'), [0, 11, '/'], ...keys('p save x', 1)]).mem).toBe('hello draft') // select all, type a command
   expect(replay([...keys('hello'), [4, 5, ''], [3, 4, ''], [2, 3, ''], [1, 2, ''], [0, 1, ''], ...keys('/p save x')]).mem).toBe('hello') // backspaced away
-  expect(replay([...keys('hello world'), [5, 11, ''], [0, 5, ''], ...keys('/p save x')]).mem).toBe('hello') // trimmed, then killed in one stroke
+  expect(replay([...keys('hello world'), [5, 11, ''], [0, 5, ''], ...keys('/p save x')]).mem).toBe('hello world') // trimmed, then killed in one stroke
+  expect(replay([...keys('one\ntwo'), [4, 7, ''], [3, 4, ''], [0, 3, '']]).mem).toBe('one\ntwo') // Ctrl+U line by line
+  expect(replay([...keys('hello world'), [6, 11, ''], [0, 6, '']]).mem).toBe('hello world') // Ctrl+W twice
+  expect(replay([...keys('hello world'), [7, 11, ''], [3, 7, ''], [0, 3, '']]).mem).toBe('hello world') // backspace in bursts of 4
   expect(replay([...keys('hello world'), [5, 11, ''], [0, 5, '/']]).mem).toBe('hello') // trimmed, then typed over
   expect(replay(keys('/etc/hosts is broken')).mem).toBe('/etc/hosts is broken')
   expect(replay([...keys('keep me'), [0, 7, ''], ...keys('/p save x')]).mem).toBe('keep me')
@@ -347,6 +350,24 @@ test('a recall, a plugin fill or a clear leaves the memory; dictation and undo s
   expect((await p($, 'save y')).text).toBe('Saved y from your draft (6 characters).')
 })
 
+test('a recall then edited or cleared becomes the memory', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  await change($, 'recalled', 'history')
+  await edit($, w.box(), 0, w.box().length, '') // Ctrl+U
+  expect((await p($, 'save x')).text).toBe('Saved x from your draft (8 characters).')
+})
+
+test('a scheduled, SDK or bridge submit keeps the draft', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  await type($, w, 'mine')
+  for (const kind of ['scheduled-trigger', 'sdk', 'bridge']) await $.prompt.submit({ text: 'other', wait: false, origin: { kind } as never })
+  expect((await p($, 'save x')).text).toBe('Saved x from your draft (4 characters).')
+})
+
 test('a plain submit forgets the draft; a command or a foreign submit does not', async ($, on) => {
   const w = world(on, {})
   await start($)
@@ -367,15 +388,18 @@ test('/p save over an existing name says Replaced', async ($, on) => {
   expect((await p($, 'save x two')).text).toBe('Replaced x.')
 })
 
-test('/p help prints the cheat sheet', async ($, on) => {
-  const w = world(on, { '/plugin/CHEATSHEET.md': '# prompts\n/p help' }, undefined, { CLAUDE_PLUGIN_DATA: '/data', CLAUDE_PLUGIN_ROOT: '/plugin' })
+// The kit's plugin root is the folder under test; the declarations lack import.meta.url.
+const CHEATSHEET = new URL('../CHEATSHEET.md', (import.meta as unknown as { url: string }).url).pathname
+
+test('/p help reads the cheat sheet from the plugin root, not the hook env', async ($, on) => {
+  const w = world(on, { [CHEATSHEET]: '# prompts\n/p help' }, undefined, {})
   await start($)
   await w.clock.settle()
   expect(await p($, 'help')).toEqual({ text: '# prompts\n/p help', isTextDisplayOnly: true })
 })
 
 test('/p help with no cheat sheet points to the README', async ($, on) => {
-  const w = world(on, {}, undefined, { CLAUDE_PLUGIN_DATA: '/data', CLAUDE_PLUGIN_ROOT: '/plugin' })
+  const w = world(on, {})
   await start($)
   await w.clock.settle()
   expect(await p($, 'help')).toEqual({ text: expect.stringContaining('https://github.com/jrmatherly/skills/tree/main/plugins/prompts'), isTextDisplayOnly: true })
@@ -656,13 +680,13 @@ test('Save draft saves the box, else the remembered draft, then clears the name'
   w.setBox('in the box')
   await ui.input({ key: 'name', text: 'boxed', kind: 'change' })
   await ui.press({ key: 'save' })
-  expect(w.toasts).toEqual(['prompts: Saved boxed.'])
+  expect(w.toasts).toEqual(['prompts: Saved boxed from the prompt box (10 characters).'])
   expect((await ui.find({ type: 'Input', key: 'name' }))?.props.value).toBe('')
   expect(await ui.findAll({ type: 'Button', key: 'fill:scratch:boxed' })).toHaveLength(1)
   await type($, w, ' too')
   w.setBox('')
   await ui.input({ key: 'name', text: 'boxed' }) // Enter in the name field
-  expect(w.toasts.at(-1)).toBe('prompts: Replaced boxed.')
+  expect(w.toasts.at(-1)).toBe('prompts: Replaced boxed from your last draft (14 characters).')
   await p($, 'boxed')
   expect(w.fills.map(f => f.text)).toEqual(['in the box too'])
   await ui.unmount()

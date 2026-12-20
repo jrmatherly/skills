@@ -168,7 +168,7 @@ please ;;review
 
 - Type to filter. A row stays when every word that you typed appears in its name, aliases, description, or source. Case does not matter.
 - **Fill** puts that row's prompt in the prompt box. **Send** sends it as your own prompt. Both close the pane.
-- **Save draft**, at the bottom, saves the text in the prompt box under the name in the field next to it. When the box is empty, it saves your last draft. Enter in the name field does the same. The pane stays open and shows the new row.
+- **Save draft**, at the bottom, saves the text in the prompt box under the name in the field next to it. When the box is empty, it saves your last draft. Enter in the name field does the same. The pop-up says which one it saved and how many characters. The pane should stay open and show the new row (expected from the code; not yet checked live).
 - Enter fills the first row that matches. With an empty filter, Enter does nothing.
 - In the terminal, Esc closes the pane. In Desktop the pane is a tab: close it with the tab's ×.
 - A shadowed row fills or sends its own text, not the text of the prompt that shadows it.
@@ -177,18 +177,18 @@ The pane does not update on its own after `/p save` or `/p sync`. Run `/p` again
 
 ### Save a draft
 
-Typing `/p save <name>` in the prompt box replaces the draft that was there, so the command can't read the box. Instead, the plugin remembers the last draft that you typed or pasted in this session, and `/p save <name>` with no text saves that draft. The reply gives its size: `Saved <name> from your draft (<n> characters).`
+Typing `/p save <name>` in the prompt box replaces the draft that was there, so the command can't read the box. Instead, the plugin remembers the last draft that you typed or pasted in this session (a long paste may save as its placeholder; check the character count), and `/p save <name>` with no text saves that draft. The reply gives its size: `Saved <name> from your draft (<n> characters).`
 
 - **Desktop.** Select all the text in the prompt box, then type `/p save <name>` over it and send.
-- **Terminal.** The terminal's prompt box has no selection. Press Ctrl+U to clear the line, then type `/p save <name>` and send.
-- **Either one.** Run `/p`, type a name in the field next to **Save draft**, and press **Save draft**. The pane saves the text in the box, so the draft stays where it is.
+- **Terminal.** The terminal's prompt box has no selection. Press Ctrl+U until the box is empty, then type `/p save <name>` and send.
+- **Either one.** Clear the box as above, run `/p`, type a name next to **Save draft**, and press it. In Desktop, when the picker tab is already open, it saves the box as it stands.
 
 What counts as a draft:
 
 - Text that you send is no longer a draft. After a send, `/p save <name>` answers `No draft to save.` until you type another.
 - A slash command line is not a draft. A line that starts with a path, such as `/etc/hosts is broken`, is.
-- A prompt recalled with the up arrow, a fill from a plugin, and a cleared box leave the remembered draft as it was.
-- Backspacing a draft away one character at a time keeps the whole draft.
+- A prompt recalled with the up arrow, a fill from a plugin, and a cleared box leave the remembered draft as it was, unless you then edit or clear it.
+- Clearing a draft with backspace, Ctrl+W or Ctrl+U, a line at a time, keeps the whole draft.
 
 The draft is kept in memory only. It is never written to disk, and it is gone when the session ends.
 
