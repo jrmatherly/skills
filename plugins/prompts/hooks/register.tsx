@@ -227,7 +227,7 @@ async function pick($: EngineInterface, x: PromptEntry, isSend: boolean): Promis
     const text = expand(body.body, '')
     if (isSend && !isCommand(text)) return fire($, x.name, sendArgs(x.name, text, 'Pressed Send on'))
     const filled = await $.prompt.fill({ text, mode: 'replace' })
-    if (!filled.isFilled) $.ui.toast(`${notFilled(filled, x.name)}`)
+    if (!filled.isFilled) $.ui.toast(pickNotice(filled, x.name, text))
     else if (isSend) $.ui.toast(filledCommand(x.name))
   } finally {
     isPicking = false
@@ -253,10 +253,14 @@ async function saveDraft($: EngineInterface, cfg: Config, name: string): Promise
 
 // The live engine sends a refusal cause; the test kit strips a faked one, so the reply is tested here.
 type Filled = Pick<PromptFilled, 'isFilled' | 'refusal'>
-const notFilled = (filled: Filled, name: string) =>
+const notFilled = (filled: Filled, hint: string) =>
   filled.refusal === 'unanswered'
     ? 'The app did not confirm the fill.' // the text may have landed
-    : `Not filled${filled.refusal ? ` (${filled.refusal})` : ''}. Type ;;${name} in a plain prompt to send it.`
+    : `Not filled${filled.refusal ? ` (${filled.refusal})` : ''}. ${hint}`
+
+// `;;name` expands with no arguments, inside a prompt sent as text, where a slash command never runs.
+export const pickNotice = (filled: Filled, name: string, text: string) =>
+  notFilled(filled, isCommand(text) ? `Run /p ${name} to print it, then copy it into the prompt box and press Enter.` : `Type ;;${name} in a plain prompt to send it.`)
 
 // Shown as typed, for copying: the fence is longer than any backtick run in the text.
 const fenced = (text: string) => {
@@ -267,7 +271,9 @@ const fenced = (text: string) => {
 
 export function fillReply(filled: Filled, name: string, expansion: string): string {
   if (filled.isFilled) return `Filled ${name}.`
-  return filled.refusal === 'unanswered' ? notFilled(filled, name) : `${fenced(expansion)}\n\n${notFilled(filled, name)}`
+  // The notice leads: the row's `prompts:` label joins the first line, and a fence there breaks.
+  const notice = notFilled(filled, 'Copy the text below into the prompt box and press Enter.')
+  return filled.refusal === 'unanswered' ? notice : `${notice}\n\n${fenced(expansion)}`
 }
 
 export const register: Register = (on, options) => {

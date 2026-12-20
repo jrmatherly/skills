@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On, PromptChangeInput, PromptEditInput, PromptEditResult, PromptFillInput, PromptFillResult, PromptSubmitInput } from 'claude-code'
-import { fillReply, isDraft, refreshHours, remember, sendArgs } from '../hooks/register'
+import { fillReply, isDraft, pickNotice, refreshHours, remember, sendArgs } from '../hooks/register'
 
 const REPO = 'https://example.com/prompts.git'
 
@@ -87,17 +87,19 @@ test('a refused fill prints the expansion and the hint, sends nothing, display-o
   const out = await p($, 'review auth.ts')
   expect(out.isTextDisplayOnly).toBe(true)
   expect(out.text).toContain('Review auth.ts')
-  expect(out.text).toContain('Type ;;review in a plain prompt to send it.')
+  expect(out.text).toContain('Copy the text below into the prompt box and press Enter.')
   await w.clock.settle()
   expect(w.submits()).toBe(0)
 })
 
 test('fillReply names each cause, and an unanswered fill does not say Not filled', () => {
-  const hint = 'Type ;;review in a plain prompt to send it.'
-  expect(fillReply({ isFilled: false, refusal: 'no_composer' }, 'review', 'Review x')).toBe(`\`\`\`\nReview x\n\`\`\`\n\nNot filled (no_composer). ${hint}`)
-  expect(fillReply({ isFilled: false, refusal: 'dialog' }, 'review', 'Review x')).toBe(`\`\`\`\nReview x\n\`\`\`\n\nNot filled (dialog). ${hint}`)
-  expect(fillReply({ isFilled: false }, 'review', 'Review x')).toBe(`\`\`\`\nReview x\n\`\`\`\n\nNot filled. ${hint}`)
-  expect(fillReply({ isFilled: false }, 'x', 'a ```b``` c')).toMatch(/^````\na ```b``` c\n````\n/)
+  const hint = 'Copy the text below into the prompt box and press Enter.'
+  expect(fillReply({ isFilled: false, refusal: 'no_composer' }, 'review', 'Review x')).toBe(`Not filled (no_composer). ${hint}\n\n\`\`\`\nReview x\n\`\`\``)
+  expect(fillReply({ isFilled: false, refusal: 'dialog' }, 'review', 'Review x')).toBe(`Not filled (dialog). ${hint}\n\n\`\`\`\nReview x\n\`\`\``)
+  expect(fillReply({ isFilled: false }, 'review', 'Review x')).toBe(`Not filled. ${hint}\n\n\`\`\`\nReview x\n\`\`\``)
+  expect(fillReply({ isFilled: false }, 'x', 'a ```b``` c')).toMatch(/\n\n````\na ```b``` c\n````$/)
+  expect(pickNotice({ isFilled: false, refusal: 'dialog' }, 'review', 'Review x')).toBe('Not filled (dialog). Type ;;review in a plain prompt to send it.')
+  expect(pickNotice({ isFilled: false, refusal: 'unanswered' }, 'land', '/jstack:land')).toBe('The app did not confirm the fill.')
   const unanswered = fillReply({ isFilled: false, refusal: 'unanswered' }, 'review', 'Review x')
   expect(unanswered).toBe('The app did not confirm the fill.')
   expect(unanswered).not.toContain('Not filled')
@@ -664,6 +666,19 @@ test('/p send and Send fill a prompt that starts with a slash command instead of
   expect(w.fills).toHaveLength(2)
   expect(w.submits()).toBe(0)
   expect(w.toasts).toEqual(['land starts with a slash command, which only runs from the prompt box, so it is there now. Press Enter to run it.'])
+  await ui.unmount()
+})
+
+test('a refused fill of a slash-command prompt never points at ;;name', { options: LOCAL }, async ($, on) => {
+  const w = world(on, { '/prompts/land.md': '/jstack:land $ARGUMENTS handoff' }, { isFilled: false })
+  await start($)
+  await w.clock.settle()
+  expect((await p($, 'send land 38')).text).toBe('Not filled. Copy the text below into the prompt box and press Enter.\n\n```\n/jstack:land 38 handoff\n```')
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'send:library:/prompts/land.md' })
+  await w.clock.settle()
+  expect(w.submits()).toBe(0)
+  expect(w.toasts).toEqual(['Not filled. Run /p land to print it, then copy it into the prompt box and press Enter.'])
   await ui.unmount()
 })
 
