@@ -131,23 +131,23 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
   - `type Source = 'scratch' | 'library' | 'snippetslab'` and `type PromptEntry` (exactly as in the spec's Design section), exported from `hooks/library.ts`.
   - The `PluginState` contract `prompts: { query: string }` in `types/index.d.ts`, used by Task 9's pane. Sync status lives in `$.store`, not in state.
 
-- [ ] **Step 1: Write the manifest and an empty `register`,** then write the failing test `session.start registers p`: fake `command.register` the way `plugins/jstack/tests/step-band.test.tsx` fakes `tool.register`, start a session, and assert the spec includes `{ name: 'p', argumentHint: '[name] [text] | list | save | send | rm | sync | status' }`.
-- [ ] **Step 2: Write `scripts/check-prompts`** from `scripts/check-jstack`'s reusable core only:
+- [x] **Step 1: Write the manifest and an empty `register`,** then write the failing test `session.start registers p`: fake `command.register` the way `plugins/jstack/tests/step-band.test.tsx` fakes `tool.register`, start a session, and assert the spec includes `{ name: 'p', argumentHint: '[name] [text] | list | save | send | rm | sync | status' }`.
+- [x] **Step 2: Write `scripts/check-prompts`** from `scripts/check-jstack`'s reusable core only:
   - `claude plugin validate plugins/prompts`;
   - `tsc` unless `--no-types` is given (as `check-jstack`);
   - `claude plugin test` on a temp copy of `.claude-plugin hooks types tests`.
 
   Header comment, `set -uo pipefail`.
-- [ ] **Step 3: Run it and see the test fail.** Run: `scripts/check-prompts`. Expected: validate passes and the test fails, because `register` doesn't register `p` yet.
-- [ ] **Step 4: Implement** the `session.start` registration.
-- [ ] **Step 5: Run it and see it pass.** Run: `scripts/check-prompts && scripts/check-marketplace`. Expected: both exit 0.
-- [ ] **Step 6: Probe `/p send` in Desktop (owner, about 2 minutes).** The marketplace on this Mac is the GitHub one, so don't add the folder as a marketplace.
+- [x] **Step 3: Run it and see the test fail.** Run: `scripts/check-prompts`. Expected: validate passes and the test fails, because `register` doesn't register `p` yet.
+- [x] **Step 4: Implement** the `session.start` registration.
+- [x] **Step 5: Run it and see it pass.** Run: `scripts/check-prompts && scripts/check-marketplace`. Expected: both exit 0.
+- [x] **Step 6: Probe `/p send` in Desktop (owner, about 2 minutes).** The marketplace on this Mac is the GitHub one, so don't add the folder as a marketplace.
   - Load the plugin from disk: set `CLAUDE_CODE_PLUGIN_DIRS=~/dev/skills/plugins/prompts` in the `env` block of `~/.claude/settings.json`, then start a new Desktop Code tab session. In a terminal it's `claude --plugin-dir ~/dev/skills/plugins/prompts`. Options are then keyed `prompts@inline`.
   - Temporarily make `command.run` for `p` run `void $.prompt.submit({ text: 'PROBE send from /p. Reply: received.', asUser: true, consent: 'Typed /p send' })` and return at once.
   - Send `/p`, and record in this plan's Outcome whether the prompt was sent and answered.
   - **If it was not, drop `/p send` from Task 8 but keep the pane's Send button** (measured to work from a press), and note it in the spec's Measured table.
   - Revert the probe code and remove the env entry.
-- [ ] **Step 7: Commit.** Run: `scripts/check-prompts`. Subject: `Add the prompts plugin scaffold and its check`.
+- [x] **Step 7: Commit.** Run: `scripts/check-prompts`. Subject: `Add the prompts plugin scaffold and its check`.
 
 ### Task 2: Parse library files into entries
 
@@ -162,16 +162,16 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
   - `parseLibraryFile(path: string, text: string): PromptEntry | null`.
   - `readLibrary($: Engine, roots: string[]): Promise<{ entries: PromptEntry[]; capped?: string }>`. It walks each root with `$.fs.list` within the limits in "Decided", and reads `*.md` with `$.fs.read`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `front matter name, description, aliases win over the file name`: `parseLibraryFile('/r/x/Code Review.md', '---\nname: review\ndescription: Review the diff\naliases: [cr]\n---\nReview $ARGUMENTS')` → `{ name: 'review', aliases: ['cr'], description: 'Review the diff', source: 'library', body: 'Review $ARGUMENTS', ref: '/r/x/Code Review.md' }`.
   - `CRLF and quoted values parse`: the same file with `\r\n` line ends and `description: "Review: the diff"`.
   - `no front matter: the slugged file name`: `'/r/-Code Review-.md'` with body `'hi'` → name `code-review`, description `''`.
   - `an empty slug is skipped`: `'/r/!!!.md'` → `null`.
   - `readLibrary skips dot-folders, links, README.md and large files, and reports a cap`, with `fs.list`, `fs.stat` and `fs.read` faked over a small tree and the file cap lowered through a test-only parameter.
-- [ ] **Step 2: Run and see them fail.** Run: `scripts/check-prompts`.
-- [ ] **Step 3: Implement.** Front matter is the block between a leading `---` line and the next `---` line. No YAML dependency.
-- [ ] **Step 4: Run and see them pass.**
-- [ ] **Step 5: Commit.** Subject: `Parse prompt library files`.
+- [x] **Step 2: Run and see them fail.** Run: `scripts/check-prompts`.
+- [x] **Step 3: Implement.** Front matter is the block between a leading `---` line and the next `---` line. No YAML dependency.
+- [x] **Step 4: Run and see them pass.**
+- [x] **Step 5: Commit.** Subject: `Parse prompt library files`.
 
 ### Task 3: Merge sources and expand bodies
 
@@ -187,7 +187,7 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
   - `findTriggers(text: string): string[]`, the unique names after `;;`.
   - `replaceTriggers(text: string, bodies: Map<string, string>): string`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `scratch shadows library shadows snippetslab`: three entries named `x` from different sources → `entries` holds the scratch one and `shadowed` holds the other two.
   - `within a source the first wins`: two library entries named `x` at `/a/x.md` and `/b/x.md` → `/a/x.md` wins.
   - `exact name beats alias`: entry `cr` and entry `review` with alias `cr` → `find('cr')` is the entry named `cr`.
@@ -196,10 +196,10 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
     - `findTriggers('hi ;;review and ;;nope http://x;;y')` → `['review', 'nope']`;
     - `replaceTriggers` with `{ review: 'R' }` → `'hi R and ;;nope http://x;;y'`;
     - a bare `';;'` stays unchanged.
-- [ ] **Step 2: Run and see them fail.**
-- [ ] **Step 3: Implement.** The trigger regex is `/(^|\s);;([a-z0-9-]+)/g`.
-- [ ] **Step 4: Run and see them pass.**
-- [ ] **Step 5: Commit.** Subject: `Merge prompt sources and expand bodies`.
+- [x] **Step 2: Run and see them fail.**
+- [x] **Step 3: Implement.** The trigger regex is `/(^|\s);;([a-z0-9-]+)/g`.
+- [x] **Step 4: Run and see them pass.**
+- [x] **Step 5: Commit.** Subject: `Merge prompt sources and expand bodies`.
 
 ### Task 4: Scratchpad and repository sync
 
@@ -215,7 +215,7 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
   - `type SyncStatus = { lastSync?: number; repo?: string; branch?: string; error?: string }`, kept in store key `sync`.
   - `syncRepo($, opts: { repo: string; branch: string; dataDir: string; refreshHours: number; force?: boolean }): Promise<SyncStatus>`. It never rejects: a rejected `process.run` becomes `error`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `save, list, overwrite, remove round-trip`, with `mock.store`.
   - `a save names a slug`: `saveScratch($, 'My Draft', 'x')` lists as `my-draft`.
   - `an entry over 64 KiB is refused`.
@@ -224,10 +224,10 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
   - `a failed fetch keeps the error and resolves`: `{ exitCode: 128, stderr: 'fatal: could not read Username' }` → `error` contains it.
   - `a rejected process.run resolves with an error`: the fake throws `timed out`.
   - `a live claim from another session skips the run`.
-- [ ] **Step 2: Run and see them fail.**
-- [ ] **Step 3: Implement both modules.**
-- [ ] **Step 4: Run and see them pass.**
-- [ ] **Step 5: Commit.** Subject: `Keep a scratchpad and sync the prompts repository`.
+- [x] **Step 2: Run and see them fail.**
+- [x] **Step 3: Implement both modules.**
+- [x] **Step 4: Run and see them pass.**
+- [x] **Step 5: Commit.** Subject: `Keep a scratchpad and sync the prompts repository`.
 
 ### Task 5: SnippetsLab source
 
@@ -241,14 +241,14 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
   - `snippetBody($, uuid: string): Promise<string>`.
   - Both first call `$.mcp.connect('snippetslab')` and return `error: 'not connected (<reason>)'` when `isConnected` is false. They wrap `$.mcp.call` in try/catch and check `isError`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `lists a folder's titles as entries`: fake `mcp.connect` → `{ isConnected: true }` and the search `mcp.call` → two snippets → entries with `source: 'snippetslab'` and the UUID as `ref`, sorted by title.
   - `not connected is an error, not a throw`: `{ isConnected: false, reason: 'unlisted' }` → `{ entries: [], error: 'not connected (unlisted)' }`.
   - `body joins fragment contents and asks for no size limit`: assert `get_snippet` got `ignore_size_limit: true`.
-- [ ] **Step 2: Run and see them fail.**
-- [ ] **Step 3: Implement.** Read `structuredContent` when present, else parse the first text `content` item as JSON.
-- [ ] **Step 4: Run and see them pass.**
-- [ ] **Step 5: Commit.** Subject: `Read prompts from a SnippetsLab folder`.
+- [x] **Step 2: Run and see them fail.**
+- [x] **Step 3: Implement.** Read `structuredContent` when present, else parse the first text `content` item as JSON.
+- [x] **Step 4: Run and see them pass.**
+- [x] **Step 5: Commit.** Subject: `Read prompts from a SnippetsLab folder`.
 
 ### Task 6: The index and `/p <name>`
 
@@ -261,15 +261,15 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
   - `loadIndex($, options): Promise<{ entries; shadowed; errors: string[] }>`.
   - `rebuildIndex($, options): Promise<void>`, which refreshes a module-level cache. It runs at `session.start` (a reload raises it again) and after a sync completes, `/p sync`, `/p save` and `/p rm`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `/p review auth.ts fills the expansion`: fake `prompt.fill` → `{ isFilled: true }`, and assert it got `{ text: 'Review auth.ts', mode: 'replace' }`.
   - `a refused fill prints the expansion and the hint, sends nothing, display-only`: `prompt.fill` → `{ isFilled: false, refusal: 'no_composer' }`. The result has `isTextDisplayOnly: true` and its text contains the expansion and `Type ;;review in a plain prompt to send it.`. No `prompt.submit` was raised.
   - `an unanswered fill does not say Not filled`.
   - `a first sync completing rebuilds the index`: start with no clone, let the faked fetch resolve, then `/p review` fills a library prompt with no `/p sync`.
-- [ ] **Step 2: Run and see them fail.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run and see them pass.** Run: `scripts/check-prompts`.
-- [ ] **Step 5: Commit.** Subject: `Fill the prompt box from /p`.
+- [x] **Step 2: Run and see them fail.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run and see them pass.** Run: `scripts/check-prompts`.
+- [x] **Step 5: Commit.** Subject: `Fill the prompt box from /p`.
 
 ### Task 7: The `;;` trigger
 
@@ -279,22 +279,22 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
 **Interfaces:**
 - Consumes: `findTriggers`, `replaceTriggers` (Task 3), the index (Task 6), `snippetBody` (Task 5).
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `;;review in a plain prompt is rewritten on send`: raise `prompt.submit` with `text: 'please ;;review'` → the text passed on is `'please Review'`.
   - `a SnippetsLab trigger awaits its body`: the faked `get_snippet` returns `S` → `'x ;;snip'` becomes `'x S'`.
   - `a slash command is passed on untouched`: `prompt.submit` with `command` set and text `/foo ;;review` → unchanged.
   - `an unknown ;;name toasts and passes the text on`.
-- [ ] **Step 2: Run and see them fail.**
-- [ ] **Step 3: Implement.** Find the names, await every body, then replace. Also add a `prompt.autocomplete` hook on `{ token: /^;;/ }` returning one row per matching entry, with `text` = `;;name ` (the expansion happens on send), `label` = `;;name`, `description` = the source and description. It isn't drawn in Desktop (measured) and the test kit's `$.prompt` has no autocomplete call, so it has no test. The README marks it terminal only.
-- [ ] **Step 4: Run and see them pass.**
-- [ ] **Step 5: Commit.** Subject: `Expand ;; triggers on send`.
+- [x] **Step 2: Run and see them fail.**
+- [x] **Step 3: Implement.** Find the names, await every body, then replace. Also add a `prompt.autocomplete` hook on `{ token: /^;;/ }` returning one row per matching entry, with `text` = `;;name ` (the expansion happens on send), `label` = `;;name`, `description` = the source and description. It isn't drawn in Desktop (measured) and the test kit's `$.prompt` has no autocomplete call, so it has no test. The README marks it terminal only.
+- [x] **Step 4: Run and see them pass.**
+- [x] **Step 5: Commit.** Subject: `Expand ;; triggers on send`.
 
 ### Task 8: Save, remove, sync, status, list, send
 
 **Files:**
 - Modify: `plugins/prompts/hooks/register.tsx`, `plugins/prompts/tests/register.test.tsx`
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `/p save draft with text, then /p draft fills it`.
   - `/p save with no text saves the current draft`: fake `prompt.read` → `{ text: 'abc', cursor: 3 }`.
   - `/p rm draft removes it`.
@@ -303,10 +303,10 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
   - `/p list prints every entry, marking shadowed ones`, display-only.
   - `a new sync error toasts once`.
   - `/p send review submits with consent and returns at once`, only if Task 1 Step 6 kept it. Assert `{ asUser: true, consent: 'Typed /p send review' }`.
-- [ ] **Step 2: Run and see them fail.**
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run and see them pass.**
-- [ ] **Step 5: Commit.** Subject: `Add save, rm, sync, status and list to /p`.
+- [x] **Step 2: Run and see them fail.**
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run and see them pass.**
+- [x] **Step 5: Commit.** Subject: `Add save, rm, sync, status and list to /p`.
 
 ### Task 9: The picker pane
 
@@ -321,16 +321,16 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
 
   Fill calls `$.prompt.fill` and closes the pane. Send fires `void $.prompt.submit({ text, asUser: true, consent: \`Pressed Send on ${name}\` })` and closes the pane.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `the pane filters by query on terminal and desktop`: mount `Pane` on both surfaces with three entries, send `ui.input({ kind: 'change' })` with `rev`, and expect exactly one row `review`.
   - `Enter fills the first match`.
   - `Fill fills and closes`.
   - `Send submits with consent without awaiting`: the faked `prompt.submit` never resolves, and the press still returns.
   - `/p with the pane not placed prints the list and closes the pane`: fake `ui.open` → `{ isPlaced: false, reason: 'no-surface' }` → display-only text listing every entry, and `ui.close` was raised for `prompts`.
-- [ ] **Step 2: Run and see them fail.**
-- [ ] **Step 3: Implement,** following `examples/pane.tsx` in the plugin-authoring skill for the atom and the render hook.
-- [ ] **Step 4: Run and see them pass.**
-- [ ] **Step 5: Commit.** Subject: `Add the prompt picker pane`.
+- [x] **Step 2: Run and see them fail.**
+- [x] **Step 3: Implement,** following `examples/pane.tsx` in the plugin-authoring skill for the atom and the render hook.
+- [x] **Step 4: Run and see them pass.**
+- [x] **Step 5: Commit.** Subject: `Add the prompt picker pane`.
 
 ### Task 10: Documentation
 
@@ -338,7 +338,7 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
 - Create: `plugins/prompts/README.md`
 - Modify: `README.md` (a "Claude Code plugins" row and the install/update lines, beside jstack's), `CLAUDE.md` (a hand-written row in the table at lines 7-16)
 
-- [ ] **Step 1: Write `plugins/prompts/README.md`** with these sections, using the **technical-writing** skill (jstack):
+- [x] **Step 1: Write `plugins/prompts/README.md`** with these sections, using the **technical-writing** skill (jstack):
   - **Install.** Terminal: `/plugin install prompts --marketplace jrmatherly/skills`. Shell: `claude plugin install prompts@jrmatherly-skills`, optionally with `--config repo=<url>`. Desktop: + → Plugins → Add marketplace.
   - **Configure.** Every option, with its title and default. Ways to set them:
     - `/plugin configure prompts@jrmatherly-skills`;
@@ -355,14 +355,14 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
     - The clone lives in `~/.claude/plugins/data/<plugin>/library`; delete that folder to reset it.
   - **Trust.** Prompt text is sent as your own words. Read a shared prompts repository before using it.
   - **Alternatives.** Personal skills with `disable-model-invocation: true`, for prompts that should run commands first.
-- [ ] **Step 2: Add the rows** to `README.md` and `CLAUDE.md`.
-- [ ] **Step 3: Check the README against the code.** Run: `scripts/check-prompts && scripts/check-marketplace`. Then confirm every `/p` form in the README has a test: `grep -o '/p [a-z]*' plugins/prompts/README.md | sort -u`, each matched by a test name.
-- [ ] **Step 4: Commit.** Subject: `Document the prompts plugin`.
+- [x] **Step 2: Add the rows** to `README.md` and `CLAUDE.md`.
+- [x] **Step 3: Check the README against the code.** Run: `scripts/check-prompts && scripts/check-marketplace`. Then confirm every `/p` form in the README has a test: `grep -o '/p [a-z]*' plugins/prompts/README.md | sort -u`, each matched by a test name.
+- [x] **Step 4: Commit.** Subject: `Document the prompts plugin`.
 
 ### Task 11: Live check and landing
 
-- [ ] **Step 1: Review.** Run the built-in `/simplify`, then `/code-review` on the branch diff, before opening the PR.
-- [ ] **Step 2: Live check on this Mac.** Load the plugin as in Task 1 Step 6, with a scratch prompts repository holding `review.md` (body `Review $ARGUMENTS`).
+- [x] **Step 1: Review.** Run the built-in `/simplify`, then `/code-review` on the branch diff, before opening the PR.
+- [x] **Step 2: Live check on this Mac.** Load the plugin as in Task 1 Step 6, with a scratch prompts repository holding `review.md` (body `Review $ARGUMENTS`).
 
   In the Desktop Code tab:
   - `/p review auth.ts` fills the box;
@@ -401,3 +401,5 @@ Every field has a `title` and a `description`; `claude plugin validate` rejects 
 - Task 10 review, 2026-12-19: the README was corrected against the code (this commit). Moving a scratchpad prompt uses `/p <name> $ARGUMENTS`, as a plain fill removes every `$ARGUMENTS`; Trust says a later push changes what `;;name` and `/p send` send, and that a nested `;;name` expands on a fill-then-send but not inside a `;;name` expansion; the Desktop install leads with the shell route; `/p status` reports the depth and file caps only, and an oversized file is skipped silently. Two code fixes, each with a test: `.md` and `README.md` match in any case, and a blank `refresh_hours` counts as 6, not 0 (tested on the exported `refreshHours`, since the kit refuses a non-number option before the mod loads). The data folder name is documented, not inferred: the plugins reference gives `~/.claude/plugins/data/<id>/`, with each character of the plugin id other than a letter, digit, `_` or `-` replaced by `-`. `claude plugin uninstall --keep-data` and `gh auth setup-git` were checked against their `--help`. Task 11 Step 2 lists the claims still unmeasured.
 - Task 11 Step 1 cleanup, 2026-12-19: one shared `message` helper; `isFull` and the branchy return dropped; `loadIndex`/`rebuildIndex` unexported; a `notFilled` helper replaces splitting `fillReply`'s text; the `;;` origin check is a typed allow-list (`OWN`), so a kind a later engine adds stays unexpanded; the data folder is looked up once; session start builds and syncs side by side (the generation counter already orders them). Left as they are: the `check-prompts`/`check-jstack` shared block (moving it touches the jstack fork's script), per-source index caching and parallel file reads (libraries are small; revisit if a rebuild is measured slow), and a single owner for the `sync` store key.
 - Task 11 Step 2 live check, 2026-12-19, a test copy of the plugin (`repo` = a scratch `file://` repository, `snippetslab_folder` = Markdown). Desktop, in this session's mods folder: `/p review auth.ts` filled; `please ;;review` sent "please Review"; `/p status` showed library 2, snippetslab 1 and the sync time; `/p save mine` over a typed draft replied "Nothing to save", so `/p save` now requires its text; `/p tmp $ARGUMENTS` kept `$ARGUMENTS`; `/p send review` sent; the pane opened as a "Plugin prompts" tab, filter plus Enter filled and closed it, Fill on a SnippetsLab row filled the whole snippet, Send on a body holding `;;review` sent it unexpanded, and Esc did not close the tab (Desktop closes it with the tab's ×; README updated); `/p sync` after a force-push to unrelated history said "Synced." and `/p list` showed only the new prompt. Terminal (`claude --plugin-dir`): the `;;rec` typeahead row was drawn, `/p recovered` filled, the pane opened and Esc closed it, `/p send recovered` sent ("Prompt from the prompts plugin"). Not run: Send while a turn runs (the voided submit is the measured Task 1 path), `;;name` and `/p send` before the Desktop app attaches, and a Desktop session loading a shell-installed plugin (needs the merged plugin; the dotfiles plan covers the install).
+- Task 11 Step 2 follow-up, 2026-12-19: with `/p save` requiring its text, there is no way to save the current draft as it stands; the pane has no save either, so Step 2's "leave draft saving to the pane" did not happen. A possible follow-up is a Save button in the pane, which can read the box. Not built.
+- Final review, 2026-12-19 (this commit): another plugin's text no longer expands `;;name` (`plugin` left `OWN`); the repository's local copy is read only when the stored sync's repo and branch match the options, and `/p status` says so otherwise; a root that can't be listed shows in `/p status`; subcommands ignore case, and `/p status` also flags a reserved alias; a stored sync error is capped at 500 characters; the busy `/p sync` reply no longer promises the other session's result. README: SnippetsLab subfolders and the `GIT_SSH_COMMAND` override. Root README: `check-prompts` shares the mod declarations.

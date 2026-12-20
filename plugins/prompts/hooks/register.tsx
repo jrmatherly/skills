@@ -39,7 +39,12 @@ async function loadIndex($: EngineInterface, cfg: Config): Promise<Index> {
   const errors: string[] = []
   const roots = cfg.localDir ? [cfg.localDir] : []
   if (cfg.repo) {
-    try { roots.push(`${await dataDir($)}/library/${cfg.folder}`) } catch (x) { errors.push(`library: ${message(x)}`) }
+    try {
+      // After a repo or branch change whose fetch failed, the local copy is still the old one's.
+      const s = ((await $.store.get('sync')) ?? {}) as SyncStatus
+      if (s.repo === cfg.repo && s.branch === cfg.branch) roots.push(`${await dataDir($)}/library/${cfg.folder}`)
+      else if (s.repo) errors.push('library: the local copy is of another repository or branch; run /p sync')
+    } catch (x) { errors.push(`library: ${message(x)}`) }
   }
   const none: { entries: PromptEntry[]; error?: string } = { entries: [] }
   const [scratch, library, snippets] = await Promise.all([
@@ -47,6 +52,7 @@ async function loadIndex($: EngineInterface, cfg: Config): Promise<Index> {
     readLibrary($, roots),
     cfg.snippetslabFolder ? listSnippets($, cfg.snippetslabFolder).catch(x => ({ entries: [], error: message(x) })) : none,
   ])
+  errors.push(...library.errors.map(e => `library: ${e}`))
   if (library.capped) errors.push(`library: ${library.capped}`)
   if (snippets.error) errors.push(`snippetslab: ${snippets.error}`)
   return { ...merge([scratch, library.entries, snippets.entries]), errors }
@@ -82,8 +88,9 @@ async function sync($: EngineInterface, cfg: Config, force = false): Promise<Syn
 }
 
 // Only the user's own prompts expand ;;name, so another session's or a task's text can't pull saved prompts in.
-// An allow-list, so a kind a later engine adds stays unexpanded; `unclassified` covers an unmeasured Desktop origin.
-const OWN = new Set<PromptOrigin['kind'] | undefined>([undefined, 'composer', 'bridge', 'sdk', 'scheduled-trigger', 'unclassified', 'plugin'])
+// An allow-list, so a kind a later engine adds stays unexpanded. `unclassified` is allowed because Desktop's typed-prompt
+// origin is unmeasured, though the engine also uses it for idle notices and unattested sockets.
+const OWN = new Set<PromptOrigin['kind'] | undefined>([undefined, 'composer', 'bridge', 'sdk', 'scheduled-trigger', 'unclassified'])
 
 const RESERVED = ['send', 'save', 'rm', 'sync', 'status', 'list']
 const PANE = 'prompts'
@@ -123,7 +130,7 @@ async function statusText($: EngineInterface, cfg: Config): Promise<string> {
     ...(cfg.repo ? [`repo (${cfg.branch}): last sync ${s.lastSync ? new Date(s.lastSync).toISOString() : 'never'}`] : []),
     ...(s.error ? [`sync: ${s.error}`] : []),
     ...index.errors,
-    ...index.entries.filter(x => RESERVED.includes(x.name)).map(x => `${x.name}: a reserved name, so /p ${x.name} cannot reach it; ;;${x.name} still works`),
+    ...index.entries.flatMap(x => [x.name, ...x.aliases]).filter(n => RESERVED.includes(n)).map(n => `${n}: a reserved name, so /p ${n} cannot reach it; ;;${n} still works`),
   ].join('\n')
 }
 
@@ -199,7 +206,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'p' }, async ($, e) => {
     const [sub, rest] = split(e.args)
     const [name, text] = split(rest)
-    switch (sub) {
+    switch (sub.toLowerCase()) {
       case '': {
         await update($, query, () => '')
         if ((await $.ui.open({ id: PANE, title: 'Prompts', focus: true, closeOnEscape: true })).isPlaced) return {}
@@ -224,7 +231,7 @@ export const register: Register = (on, options) => {
       case 'sync': {
         const status = await sync($, cfg, true)
         if (!cfg.repo) return shown('Reread the prompts (no repository is set).')
-        if (status.isBusy) return shown('Another session is syncing now; its result shows here once it lands. Try /p sync again in a minute.')
+        if (status.isBusy) return shown('Another session is syncing now. Run /p sync again in a minute.')
         return shown(status.error ? `Sync failed: ${status.error}` : 'Synced.')
       }
       case 'status':

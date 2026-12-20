@@ -37,13 +37,18 @@ export function parseLibraryFile(path: string, text: string): PromptEntry | null
 const LIMITS = { maxDepth: 6, maxFiles: 2000, maxBytes: 256 * 1024 }
 
 // `limits` is for tests; callers take the defaults.
-export async function readLibrary($: Pick<EngineInterface, 'fs'>, roots: string[], limits: Partial<typeof LIMITS> = {}): Promise<{ entries: PromptEntry[]; capped?: string }> {
+export async function readLibrary($: Pick<EngineInterface, 'fs'>, roots: string[], limits: Partial<typeof LIMITS> = {}): Promise<{ entries: PromptEntry[]; errors: string[]; capped?: string }> {
   const { maxDepth, maxFiles, maxBytes } = { ...LIMITS, ...limits }
   const entries: PromptEntry[] = []
+  const errors: string[] = []
   let files = 0
   let capped: string | undefined
   const walk = async (dir: string, depth: number): Promise<void> => {
-    const list = await $.fs.list(dir).catch(() => [])
+    // A root that can't be listed is reported (a mistyped local_dir or folder); a subfolder gone mid-walk is not.
+    const list = await $.fs.list(dir).catch(() => {
+      if (depth === 0) errors.push(`cannot read ${dir}`)
+      return []
+    })
     for (const e of list.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       if (files > maxFiles) return // the file cap ends the walk; the depth cap only skips that folder
       const path = `${dir}/${e.name}`
@@ -63,5 +68,5 @@ export async function readLibrary($: Pick<EngineInterface, 'fs'>, roots: string[
   }
   for (const root of roots) await walk(root.replace(/\/+$/, ''), 0)
   entries.sort((a, b) => (a.ref! < b.ref! ? -1 : a.ref! > b.ref! ? 1 : 0))
-  return { entries, capped }
+  return { entries, errors, capped }
 }

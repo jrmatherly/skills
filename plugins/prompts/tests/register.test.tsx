@@ -6,8 +6,8 @@ import { fillReply, refreshHours, sendArgs } from '../hooks/register'
 const REPO = 'https://example.com/prompts.git'
 
 // The world beneath the mod: a store, a clock, a plugin data folder and a file tree the test can change.
-function world(on: On, files: Record<string, string>, fill: PromptFillResult = { isFilled: true }, env: Record<string, string> = { CLAUDE_PLUGIN_DATA: '/data' }) {
-  mock.store(on)
+function world(on: On, files: Record<string, string>, fill: PromptFillResult = { isFilled: true }, env: Record<string, string> = { CLAUDE_PLUGIN_DATA: '/data' }, stored: Record<string, unknown> = {}) {
+  mock.store(on, stored)
   const clock = mock.clock(on, { now: 10 * 3600_000 })
   const fills: PromptFillInput[] = []
   const toasts: string[] = []
@@ -210,13 +210,16 @@ test('unknown ;;names share one toast, ;;----- is not a trigger, and case is ign
   expect(w.toasts).toEqual(['prompts: no prompt named ;;a, ;;b'])
 })
 
-test("another session's or a task's text is not expanded", { options: LOCAL }, async ($, on) => {
+test("another session's, a task's or another plugin's text is not expanded", { options: LOCAL }, async ($, on) => {
   const w = world(on, { '/prompts/review.md': 'Review' })
   await start($)
   await w.clock.settle()
-  for (const kind of ['peer', 'task-notification', 'channel'] as const) await $.prompt.submit({ text: `hi ;;review ;;nope`, wait: false, origin: { kind } as never })
-  expect(w.submitted).toEqual(['hi ;;review ;;nope', 'hi ;;review ;;nope', 'hi ;;review ;;nope'])
+  const others = [{ kind: 'peer' }, { kind: 'task-notification' }, { kind: 'channel', server: 'slack' }, { kind: 'plugin', name: 'other' }, { kind: 'a-later-kind' }]
+  for (const origin of others) await $.prompt.submit({ text: 'hi ;;review ;;nope', wait: false, origin: origin as never })
+  expect(w.submitted).toEqual(others.map(() => 'hi ;;review ;;nope'))
   expect(w.toasts).toEqual([])
+  await $.prompt.submit({ text: 'hi ;;review', wait: false, origin: { kind: 'composer' } })
+  expect(w.submitted.at(-1)).toBe('hi Review')
 })
 
 test('/p save draft with text, then /p draft fills it', async ($, on) => {
@@ -314,6 +317,33 @@ test('/p status lists sources, counts, last sync and errors', { options: { repo:
     'snippetslab: not connected (unlisted)',
     'list: a reserved name, so /p list cannot reach it; ;;list still works',
   ].join('\n'))
+})
+
+for (const [what, stored] of [['repository', { repo: 'https://example.com/old.git', branch: 'main' }], ['branch', { repo: REPO, branch: 'dev' }]] as const) {
+  test(`a local copy of another ${what} is not read, and /p status says so`, { options: { repo: REPO } }, async ($, on) => {
+    const w = world(on, { '/data/library/old.md': 'Old' }, undefined, undefined, { sync: { lastSync: 1, ...stored } })
+    on('process.run', ($, e) => ({ value: { exitCode: e.argv.includes('fetch') ? 128 : 0, stdout: '', stderr: 'fatal: no' } as never }))
+    await start($)
+    await w.clock.settle()
+    expect((await p($, 'old')).text).toBe('No prompt named old.')
+    expect((await p($, 'status')).text).toContain('library: the local copy is of another repository or branch; run /p sync')
+  })
+}
+
+test('a root that cannot be listed shows in /p status', { options: { local_dir: '/typo' } }, async ($, on) => {
+  const w = world(on, { '/prompts/review.md': 'Review' })
+  await start($)
+  await w.clock.settle()
+  expect((await p($, 'status')).text).toBe(['scratch: 0', 'library: 0', 'library: cannot read /typo'].join('\n'))
+})
+
+test('subcommands ignore case, and /p status flags a reserved alias', { options: LOCAL }, async ($, on) => {
+  const w = world(on, { '/prompts/review.md': '---\naliases: [send]\n---\nReview' })
+  await start($)
+  await w.clock.settle()
+  expect((await p($, 'LIST')).text).toBe('review (library)')
+  expect((await p($, 'Status')).text).toContain('send: a reserved name, so /p send cannot reach it; ;;send still works')
+  expect(w.fills).toEqual([])
 })
 
 test('/p list prints every entry, marking shadowed ones', { options: LOCAL }, async ($, on) => {

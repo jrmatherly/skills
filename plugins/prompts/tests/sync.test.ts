@@ -138,3 +138,12 @@ test('refresh 0 pulls only when repo or branch changed, or when forced', async (
   await syncRepo(forced.$, { ...opts, refreshHours: 0, force: true })
   expect(forced.calls).toHaveLength(3)
 })
+
+test('a long git error is cut to 500 characters after redaction', async () => {
+  const stderr = `fatal: https://ghp_secret@github.com ${'x'.repeat(5000)}`
+  const f = fake({}, 10 * HOUR, argv => (argv.includes('fetch') ? { exitCode: 128, stderr } : {}))
+  const status = await syncRepo(f.$, opts)
+  expect(status.error).toHaveLength(500)
+  expect(status.error).toContain('https://***@github.com')
+  expect(JSON.stringify(await f.$.store.get('sync'))).not.toContain('ghp_secret')
+})

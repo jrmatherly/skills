@@ -208,7 +208,7 @@ Keep one area per patch, so an upstream change breaks one patch, not all. The ex
 
 ### Refresh the mod types
 
-`check-jstack` type-checks the mod against the declarations Claude Code itself writes. `/plugin-authoring`, run once in a session, leaves `claude-code.d.ts` for the installed version under `/tmp/claude-<uid>/bundled-skills/<version>/…/plugin-authoring/types/`. The script resolves the file in this order and says which it used (`check-jstack: declarations from <path>`):
+`check-jstack` type-checks the mod against the declarations Claude Code itself writes, and `scripts/check-prompts` uses the same declarations for the `prompts` plugin. `/plugin-authoring`, run once in a session, leaves `claude-code.d.ts` for the installed version under `/tmp/claude-<uid>/bundled-skills/<version>/…/plugin-authoring/types/`. The script resolves the file in this order and says which it used (`check-jstack: declarations from <path>`):
 
 1. `JSTACK_CLAUDE_TYPES=<file>`, when set.
 2. The temp copy matching `claude --version`, copied to `~/.cache/jstack/claude-code-<version>.d.ts` as it is found: macOS's `tmp_cleaner` empties `/tmp` after 3 idle days.

@@ -62,7 +62,7 @@ Set the options in one of these ways, then start a new session:
 Git runs in the background with every prompt turned off (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never`, and `ssh -o BatchMode=yes`). A pull that needs you to type something fails, and `/p status` shows the error. Git uses the credentials that the `claude` process inherits:
 
 - **HTTPS with a credential helper.** This is the recommended way. For GitHub, run `gh auth setup-git`, which sets `gh` as git's credential helper.
-- **SSH.** The key must be one that your SSH agent offers without a question. An agent that asks for approval on each use may ask on every background pull.
+- **SSH.** The key must be one that your SSH agent offers without a question. An agent that asks for approval on each use may ask on every background pull. The plugin sets `GIT_SSH_COMMAND='ssh -o BatchMode=yes'`, which overrides a `core.sshCommand` in your git config, so pick the key in `~/.ssh/config` instead.
 
 Do not put a token in the URL. [Trust](#trust) says where such a token ends up.
 
@@ -202,7 +202,7 @@ A scratchpad prompt shadows a library prompt of the same name. To move a scratch
 
 SnippetsLab is a read-only source. The plugin reads it through SnippetsLab's MCP server, which must be connected in Claude Code under the name `snippetslab`.
 
-1. In SnippetsLab, put your prompts in one folder.
+1. In SnippetsLab, put your prompts in one folder. The plugin also reads that folder's subfolders.
 2. Set `snippetslab_folder` to that folder's name.
 3. Start a new session, and run `/p status`. It prints `snippetslab: <count>`, and below it `snippetslab: not connected (<reason>)` when the server can't be reached.
 

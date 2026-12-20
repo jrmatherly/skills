@@ -84,3 +84,16 @@ test('.md and README.md match in any case', async () => {
   } as unknown as Pick<EngineInterface, 'fs'>
   expect((await readLibrary(fake, ['/lib'])).entries.map(e => e.name)).toEqual(['x'])
 })
+
+test('readLibrary reports a root it cannot list, not a subfolder gone mid-walk', async () => {
+  const fake = {
+    fs: {
+      list: async (p: string) => {
+        if (p === '/lib') return [{ name: 'gone', kind: 'dir', size: 0, mtimeMs: 0, isLink: false }] as FsEntry[]
+        throw new Error(`${p} failed: ENOENT`)
+      },
+      read: async (p: string) => `body of ${p}`,
+    },
+  } as unknown as Pick<EngineInterface, 'fs'>
+  expect((await readLibrary(fake, ['/lib', '/typo/'])).errors).toEqual(['cannot read /typo'])
+})
