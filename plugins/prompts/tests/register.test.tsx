@@ -94,9 +94,10 @@ test('a refused fill prints the expansion and the hint, sends nothing, display-o
 
 test('fillReply names each cause, and an unanswered fill does not say Not filled', () => {
   const hint = 'Type ;;review in a plain prompt to send it.'
-  expect(fillReply({ isFilled: false, refusal: 'no_composer' }, 'review', 'Review x')).toBe(`Review x\n\nNot filled (no_composer). ${hint}`)
-  expect(fillReply({ isFilled: false, refusal: 'dialog' }, 'review', 'Review x')).toBe(`Review x\n\nNot filled (dialog). ${hint}`)
-  expect(fillReply({ isFilled: false }, 'review', 'Review x')).toBe(`Review x\n\nNot filled. ${hint}`)
+  expect(fillReply({ isFilled: false, refusal: 'no_composer' }, 'review', 'Review x')).toBe(`\`\`\`\nReview x\n\`\`\`\n\nNot filled (no_composer). ${hint}`)
+  expect(fillReply({ isFilled: false, refusal: 'dialog' }, 'review', 'Review x')).toBe(`\`\`\`\nReview x\n\`\`\`\n\nNot filled (dialog). ${hint}`)
+  expect(fillReply({ isFilled: false }, 'review', 'Review x')).toBe(`\`\`\`\nReview x\n\`\`\`\n\nNot filled. ${hint}`)
+  expect(fillReply({ isFilled: false }, 'x', 'a ```b``` c')).toMatch(/^````\na ```b``` c\n````\n/)
   const unanswered = fillReply({ isFilled: false, refusal: 'unanswered' }, 'review', 'Review x')
   expect(unanswered).toBe('The app did not confirm the fill.')
   expect(unanswered).not.toContain('Not filled')
@@ -349,9 +350,9 @@ test('/p save with no text and no remembered draft, or no name, saves nothing', 
   w.setBox('a draft') // in the box, but never typed, so not remembered
   await start($)
   await w.clock.settle()
-  expect((await p($, 'save draft')).text).toBe('No draft to save. Usage: /p save <name> [text]')
-  expect((await p($, 'save draft   ')).text).toBe('No draft to save. Usage: /p save <name> [text]')
-  expect((await p($, 'save')).text).toBe('Usage: /p save <name> [text]')
+  expect((await p($, 'save draft')).text).toBe('No draft to save. Usage: `/p save <name> [text]`')
+  expect((await p($, 'save draft   ')).text).toBe('No draft to save. Usage: `/p save <name> [text]`')
+  expect((await p($, 'save')).text).toBe('Usage: `/p save <name> [text]`')
   expect((await p($, 'list')).text).toBe('No prompts.')
 })
 
@@ -426,7 +427,7 @@ test('a recall, a plugin fill or a clear leaves the memory; dictation and undo s
   await change($, 'recalled', 'history')
   await change($, 'filled', 'plugin')
   await change($, 'cleared', 'clear')
-  expect((await p($, 'save x')).text).toBe('No draft to save. Usage: /p save <name> [text]')
+  expect((await p($, 'save x')).text).toBe('No draft to save. Usage: `/p save <name> [text]`')
   await change($, 'dictated', 'engine')
   expect((await p($, 'save x')).text).toBe('Saved x from your draft (8 characters).')
   await change($, 'undone', 'undo')
@@ -461,7 +462,7 @@ test('a plain submit forgets the draft; a command or a foreign submit does not',
   await $.prompt.submit({ text: 'other', wait: false, origin: { kind: 'peer' } as never })
   expect((await p($, 'save x')).text).toBe('Saved x from your draft (4 characters).')
   await send($, 'mine')
-  expect((await p($, 'save y')).text).toBe('No draft to save. Usage: /p save <name> [text]')
+  expect((await p($, 'save y')).text).toBe('No draft to save. Usage: `/p save <name> [text]`')
 })
 
 test('an unclassified or unstamped submit forgets the draft', async ($, on) => {
@@ -471,7 +472,7 @@ test('an unclassified or unstamped submit forgets the draft', async ($, on) => {
   for (const origin of [{ kind: 'unclassified' }, undefined]) {
     await type($, w, 'mine')
     await $.prompt.submit({ text: 'mine', wait: false, origin: origin as never })
-    expect((await p($, 'save y')).text).toBe('No draft to save. Usage: /p save <name> [text]')
+    expect((await p($, 'save y')).text).toBe('No draft to save. Usage: `/p save <name> [text]`')
   }
 })
 
@@ -618,7 +619,7 @@ test('subcommands ignore case, and /p status flags a reserved alias', { options:
   const w = world(on, { '/prompts/review.md': '---\naliases: [send]\n---\nReview' })
   await start($)
   await w.clock.settle()
-  expect((await p($, 'LIST')).text).toBe('review (library)')
+  expect((await p($, 'LIST')).text).toBe('**library** (1)\n- `review`')
   expect((await p($, 'Status')).text).toContain('send: a reserved name, so /p send cannot reach it; ;;send still works')
   expect(w.fills).toEqual([])
 })
@@ -630,7 +631,7 @@ test('/p list prints every entry, marking shadowed ones', { options: LOCAL }, as
   await p($, 'save x mine')
   const out = await p($, 'list')
   expect(out).toEqual({
-    text: ['x (scratch)', 'review (library): Review the diff', 'x (library) (shadowed)'].join('\n'),
+    text: '**scratch** (1)\n- `x`\n\n**library** (2)\n- `review`: Review the diff\n- `x` *(shadowed)*',
     isTextDisplayOnly: true,
   })
 })
@@ -744,7 +745,7 @@ test('/p with the pane not placed prints the list and closes the pane', { option
   await start($)
   await w.clock.settle()
   expect(await p($, '')).toEqual({
-    text: ['notes (library)', 'plan (library): Plan a change', 'review (library): Review the diff'].join('\n'),
+    text: '**library** (3)\n- `notes`\n- `plan`: Plan a change\n- `review`: Review the diff',
     isTextDisplayOnly: true,
   })
   expect(w.closed).toEqual(['prompts'])

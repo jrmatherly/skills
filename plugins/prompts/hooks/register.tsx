@@ -179,9 +179,18 @@ const line = (x: PromptEntry, isShadowed: boolean) =>
   `${x.name} (${x.source})${x.description ? `: ${x.description}` : ''}${isShadowed ? ' (shadowed)' : ''}`
 const rows = () => [...index.entries.map(x => ({ x, isShadowed: false })), ...index.shadowed.map(x => ({ x, isShadowed: true }))]
 
+// The command row draws markdown: one bold heading per source, then a bullet per prompt.
+const SOURCES = ['scratch', 'library', 'snippetslab'] as const
+const bullet = (x: PromptEntry, isShadowed: boolean) =>
+  `- \`${x.name}\`${x.description ? `: ${x.description}` : ''}${isShadowed ? ' *(shadowed)*' : ''}`
+
 function listText(): string {
-  const lines = rows().map(r => line(r.x, r.isShadowed))
-  return lines.length ? lines.join('\n') : 'No prompts.'
+  const all = rows()
+  if (!all.length) return 'No prompts.'
+  return SOURCES.flatMap(source => {
+    const group = all.filter(r => r.x.source === source)
+    return group.length ? [[`**${source}** (${group.length})`, ...group.map(r => bullet(r.x, r.isShadowed))].join('\n')] : []
+  }).join('\n\n')
 }
 
 const matching = (q: string) => {
@@ -242,9 +251,16 @@ const notFilled = (filled: Filled, name: string) =>
     ? 'The app did not confirm the fill.' // the text may have landed
     : `Not filled${filled.refusal ? ` (${filled.refusal})` : ''}. Type ;;${name} in a plain prompt to send it.`
 
+// Shown as typed, for copying: the fence is longer than any backtick run in the text.
+const fenced = (text: string) => {
+  const longest = (text.match(/`+/g) ?? []).reduce((n, r) => Math.max(n, r.length), 0) // no spread: huge run counts overflow the stack
+  const fence = '`'.repeat(Math.max(3, longest + 1))
+  return `${fence}\n${text}\n${fence}`
+}
+
 export function fillReply(filled: Filled, name: string, expansion: string): string {
   if (filled.isFilled) return `Filled ${name}.`
-  return filled.refusal === 'unanswered' ? notFilled(filled, name) : `${expansion}\n\n${notFilled(filled, name)}`
+  return filled.refusal === 'unanswered' ? notFilled(filled, name) : `${fenced(expansion)}\n\n${notFilled(filled, name)}`
 }
 
 export const register: Register = (on, options) => {
@@ -271,13 +287,13 @@ export const register: Register = (on, options) => {
         return shown(listText())
       }
       case 'save': {
-        if (!name) return shown('Usage: /p save <name> [text]')
+        if (!name) return shown('Usage: `/p save <name> [text]`')
         if (text.trim()) return shown((await save($, cfg, name, text)).text)
-        if (!draft) return shown('No draft to save. Usage: /p save <name> [text]')
+        if (!draft) return shown('No draft to save. Usage: `/p save <name> [text]`')
         return shown((await save($, cfg, name, draft, ` from your draft (${[...draft].length} characters)`)).text)
       }
       case 'rm': {
-        if (!name) return shown('Usage: /p rm <name>')
+        if (!name) return shown('Usage: `/p rm <name>`')
         if (!(await removeScratch($, name))) return shown(`No scratch prompt named ${name}.`)
         await rebuildIndex($, cfg)
         return shown(`Removed ${slug(name)}.`)
@@ -295,7 +311,7 @@ export const register: Register = (on, options) => {
       case 'help':
         return shown(await helpText($))
       case 'send': {
-        if (!name) return shown('Usage: /p send <name> [text]')
+        if (!name) return shown('Usage: `/p send <name> [text]`')
         const found = await resolve($, cfg, name, text)
         if ('error' in found) return shown(found.error)
         fire($, found.entry.name, sendArgs(found.entry.name, found.expansion))
