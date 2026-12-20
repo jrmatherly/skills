@@ -6,8 +6,8 @@ import { fillReply, isDraft, refreshHours, remember, sendArgs } from '../hooks/r
 const REPO = 'https://example.com/prompts.git'
 
 // The world beneath the mod: a store, a clock, a plugin data folder and a file tree the test can change.
-function world(on: On, files: Record<string, string>, fill: PromptFillResult = { isFilled: true }, env: Record<string, string> = { CLAUDE_PLUGIN_DATA: '/data' }, stored: Record<string, unknown> = {}) {
-  mock.store(on, stored)
+function world(on: On, files: Record<string, string>, fill: PromptFillResult = { isFilled: true }, env: Record<string, string> = { CLAUDE_PLUGIN_DATA: '/data' }, stored: Record<string, unknown> | false = {}) {
+  if (stored) mock.store(on, stored) // false: the test answers the store itself
   const clock = mock.clock(on, { now: 10 * 3600_000 })
   const fills: PromptFillInput[] = []
   const toasts: string[] = []
@@ -242,6 +242,90 @@ test("another session's, a task's or another plugin's text is not expanded", { o
   expect(w.submitted.at(-1)).toBe('hi Review')
 })
 
+test("each of the user's own origins expands ;;name", { options: LOCAL }, async ($, on) => {
+  const w = world(on, { '/prompts/review.md': 'Review' })
+  await start($)
+  await w.clock.settle()
+  const kinds = [undefined, 'composer', 'unclassified', 'bridge', 'sdk', 'scheduled-trigger']
+  // The input type requires an origin; undefined stands for a submit the engine left unstamped.
+  for (const kind of kinds) await $.prompt.submit({ text: 'hi ;;review', wait: false, origin: (kind ? { kind } : undefined) as never })
+  expect(w.submitted).toEqual(kinds.map(() => 'hi Review'))
+})
+
+test('/p replies /p failed when its hook throws', async ($, on) => {
+  const w = world(on, {}, undefined, undefined, false)
+  let isDown = false
+  on('store.keys', () => ({ value: [] }))
+  on('store.get', () => (isDown ? { deny: 'store down' } : { value: undefined }))
+  await start($)
+  await w.clock.settle()
+  isDown = true
+  expect(await p($, 'status')).toEqual({ text: expect.stringMatching(/^\/p failed: .*store down/), isTextDisplayOnly: true })
+})
+
+test('a failing scratchpad still loads the library, and /p status says why', { options: LOCAL }, async ($, on) => {
+  const w = world(on, { '/prompts/review.md': 'Review' }, undefined, undefined, false)
+  on('store.keys', () => ({ deny: 'keys down' }))
+  on('store.get', () => ({ value: undefined }))
+  await start($)
+  await w.clock.settle()
+  const lines = (await p($, 'status')).text!.split('\n')
+  expect(lines.slice(0, 2)).toEqual(['scratch: 0', 'library: 1'])
+  expect(lines[2]).toMatch(/^scratch: .*keys down/)
+})
+
+test('an empty body fills, sends and expands nothing', { options: LOCAL }, async ($, on) => {
+  const w = world(on, { '/prompts/blank.md': '---\ndescription: d\n---\n' })
+  await start($)
+  await w.clock.settle()
+  expect(await p($, 'blank')).toEqual({ text: 'blank is empty', isTextDisplayOnly: true })
+  expect(await p($, 'send blank')).toEqual({ text: 'blank is empty', isTextDisplayOnly: true })
+  await send($, 'hi ;;blank')
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  await ui.press({ key: 'fill:library:/prompts/blank.md' })
+  await ui.press({ key: 'send:library:/prompts/blank.md' })
+  await ui.unmount()
+  await w.clock.settle()
+  expect(w.submitted).toEqual(['hi ;;blank'])
+  expect(w.fills).toEqual([])
+  expect(w.toasts).toEqual([';;blank is empty', 'blank is empty', 'blank is empty'])
+})
+
+test('a stored sync whose next fetch fails still serves the earlier copy', { options: { repo: REPO } }, async ($, on) => {
+  const w = world(on, { '/data/library/review.md': 'Review' }, undefined, undefined, { sync: { lastSync: 1, repo: REPO, branch: 'main' } })
+  on('process.run', ($, e) => ({ value: { exitCode: e.argv.includes('fetch') ? 128 : 0, stdout: '', stderr: 'fatal: no' } as never }))
+  await start($)
+  await w.clock.settle()
+  await p($, 'review')
+  await send($, 'hi ;;review')
+  expect(w.fills.map(f => f.text)).toEqual(['Review'])
+  expect(w.submitted).toEqual(['hi Review'])
+  expect(w.toasts).toEqual(['git fetch failed (128): fatal: no'])
+})
+
+test('a slow first build does not overwrite the rebuild after a sync', { options: { repo: REPO, snippetslab_folder: 'Prompts' } }, async ($, on) => {
+  const files: Record<string, string> = {}
+  const w = world(on, files)
+  let release = () => {}
+  const held = new Promise<void>(resolve => { release = resolve })
+  let searches = 0
+  on('mcp.connect', () => ({ value: { isConnected: true, server: 'snippetslab' } }))
+  on('mcp.call', async () => {
+    if (searches++ === 0) await held
+    return { value: { content: [{ type: 'text', text: JSON.stringify({ snippets: [] }) }], isError: false } } as never
+  })
+  on('process.run', ($, e) => {
+    if (e.argv.includes('reset')) files['/data/library/review.md'] = 'Review'
+    return { value: { exitCode: 0, stdout: '', stderr: '' } as never }
+  })
+  await start($)
+  await w.clock.settle()
+  release()
+  await w.clock.settle()
+  await send($, 'hi ;;review')
+  expect(w.submitted).toEqual(['hi Review'])
+})
+
 test('/p save draft with text, then /p draft fills it', async ($, on) => {
   const w = world(on, {})
   await start($)
@@ -380,6 +464,17 @@ test('a plain submit forgets the draft; a command or a foreign submit does not',
   expect((await p($, 'save y')).text).toBe('No draft to save. Usage: /p save <name> [text]')
 })
 
+test('an unclassified or unstamped submit forgets the draft', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  for (const origin of [{ kind: 'unclassified' }, undefined]) {
+    await type($, w, 'mine')
+    await $.prompt.submit({ text: 'mine', wait: false, origin: origin as never })
+    expect((await p($, 'save y')).text).toBe('No draft to save. Usage: /p save <name> [text]')
+  }
+})
+
 test('/p save over an existing name says Replaced', async ($, on) => {
   const w = world(on, {})
   await start($)
@@ -488,7 +583,7 @@ test('a root that cannot be listed shows in /p status', { options: { local_dir: 
   const w = world(on, { '/prompts/review.md': 'Review' })
   await start($)
   await w.clock.settle()
-  expect((await p($, 'status')).text).toBe(['scratch: 0', 'library: 0', 'library: cannot read /typo'].join('\n'))
+  expect((await p($, 'status')).text).toBe(['scratch: 0', 'library: 0', 'library: cannot read /typo: prompts: $.fs.list: ENOENT'].join('\n'))
 })
 
 test('subcommands ignore case, and /p status flags a reserved alias', { options: LOCAL }, async ($, on) => {

@@ -95,5 +95,22 @@ test('readLibrary reports a root it cannot list, not a subfolder gone mid-walk',
       read: async (p: string) => `body of ${p}`,
     },
   } as unknown as Pick<EngineInterface, 'fs'>
-  expect((await readLibrary(fake, ['/lib', '/typo/'])).errors).toEqual(['cannot read /typo'])
+  expect((await readLibrary(fake, ['/lib', '/typo/'])).errors).toEqual(['cannot read /typo: /typo failed: ENOENT'])
+})
+
+test('a file gone since the listing is skipped silently; another read error is reported with its cause', async () => {
+  const f = (name: string): FsEntry => ({ name, kind: 'file', size: 2, mtimeMs: 1, isLink: false }) as FsEntry
+  const fake = {
+    fs: {
+      list: async () => [f('a.md'), f('gone.md'), f('locked.md')],
+      read: async (p: string) => {
+        if (p.endsWith('gone.md')) throw new Error(`${p} failed: ENOENT`)
+        if (p.endsWith('locked.md')) throw new Error('EACCES: permission denied')
+        return 'A'
+      },
+    },
+  } as unknown as Pick<EngineInterface, 'fs'>
+  const out = await readLibrary(fake, ['/lib'])
+  expect(out.entries.map(e => e.name)).toEqual(['a'])
+  expect(out.errors).toEqual(['cannot read /lib/locked.md: EACCES: permission denied'])
 })

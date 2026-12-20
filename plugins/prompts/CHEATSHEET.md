@@ -34,12 +34,12 @@ Typing `/p save` replaces the draft in the box, so the plugin remembers what you
 - Terminal: press Ctrl+U until the box is empty, then type `/p save <name>`.
 - Either one: clear the box as above, run `/p`, type a name next to **Save draft**, and press it. In Desktop, when the picker tab is already open, it saves the box as it stands.
 
-A sent prompt is no longer a draft. An up-arrow recall becomes one only when you edit or clear it.
+A sent prompt is no longer a draft. An up-arrow recall becomes one only when you edit it or clear it with Ctrl+U or Ctrl+W.
 
 ## When something is wrong
 
 - `No prompt named x.` for a new repository file: run `/p sync`.
-- `library: 0` after a good pull: check the `folder` option.
+- `library: cannot read <path>`: check the `folder` or `local_dir` option.
 - `snippetslab: not connected`: connect the MCP server named `snippetslab`.
 - `No draft to save.`: type the draft first, or use `/p save <name> <text>`.
 

@@ -45,7 +45,7 @@ Every option is optional. With none set, the plugin has only the scratchpad.
 | `folder` | Folder | empty | Folder inside the repository that holds the prompts. Empty means the root |
 | `local_dir` | Local folder | empty | A local folder of prompts, read in place. Use it beside `repo` or instead of `repo` |
 | `snippetslab_folder` | SnippetsLab folder | empty | Name of the SnippetsLab folder whose snippets are prompts. Empty turns SnippetsLab off |
-| `refresh_hours` | Refresh hours | `6` | Hours between repository pulls. `0` pulls only on `/p sync`, or when `repo` or `branch` changes. A blank or negative value counts as `6` |
+| `refresh_hours` | Refresh hours | `6` | Hours between repository pulls. `0` pulls only on `/p sync`, when `repo` or `branch` changes, or until the first pull succeeds. A blank or negative value counts as `6` |
 
 Set the options in one of these ways, then start a new session:
 
@@ -146,7 +146,7 @@ The replies to `/p` are shown to you and are not added to the conversation that 
 
 When `/p <name>` does not find the name, it reads every source again once before it answers `No prompt named <name>.` So a file that you added to `local_dir` a moment ago is found without a `/p sync`.
 
-When the app refuses the fill, `/p <name>` prints the expanded prompt and tells you to type `;;<name>` in a plain prompt instead.
+When the app refuses the fill, `/p <name>` prints the expanded prompt and tells you to type `;;<name>` in a plain prompt instead. When the app doesn't answer a fill, `/p <name>` says so and prints nothing else.
 
 ### `;;name` in a prompt
 
@@ -160,7 +160,7 @@ please ;;review
 - An unknown name stays as typed, and one pop-up message lists every unknown name in the prompt. `;;name` does not read the sources again, so run `/p sync` after you add a file.
 - A slash command line is left alone. `;;name` in the arguments of `/foo` is not expanded.
 - Text inside a fenced code block is still expanded.
-- Text that reaches the session from another session, a background task, or a relay is not expanded.
+- Text that reaches the session from another session, a background task, or a relay is not expanded. Scheduled tasks and `/loop`, `claude -p` and Remote Control turns expand `;;name` like your own.
 
 ### The picker
 
@@ -168,7 +168,7 @@ please ;;review
 
 - Type to filter. A row stays when every word that you typed appears in its name, aliases, description, or source. Case does not matter.
 - **Fill** puts that row's prompt in the prompt box. **Send** sends it as your own prompt. Both close the pane.
-- **Save draft**, at the bottom, saves the text in the prompt box under the name in the field next to it. When the box is empty, it saves your last draft. Enter in the name field does the same. The pop-up says which one it saved and how many characters. The pane should stay open and show the new row (expected from the code; not yet checked live).
+- **Save draft**, at the bottom, saves the text in the prompt box under the name in the field next to it. When the box is empty, it saves your last draft. Enter in the name field does the same. The pop-up says which one it saved and how many characters. The pane stays open, shows the new row and clears the name.
 - Enter fills the first row that matches. With an empty filter, Enter does nothing.
 - In the terminal, Esc closes the pane. In Desktop the pane is a tab: close it with the tab's ×.
 - A shadowed row fills or sends its own text, not the text of the prompt that shadows it.
@@ -187,7 +187,7 @@ What counts as a draft:
 
 - Text that you send is no longer a draft. After a send, `/p save <name>` answers `No draft to save.` until you type another.
 - A slash command line is not a draft. A line that starts with a path, such as `/etc/hosts is broken`, is.
-- A prompt recalled with the up arrow, a fill from a plugin, and a cleared box leave the remembered draft as it was, unless you then edit or clear it.
+- A prompt recalled with the up arrow, a fill from a plugin, and a cleared box leave the remembered draft as it was, unless you then edit it or clear it with Ctrl+U or Ctrl+W.
 - Clearing a draft with backspace, Ctrl+W or Ctrl+U, a line at a time, keeps the whole draft.
 
 The draft is kept in memory only. It is never written to disk, and it is gone when the session ends.
@@ -241,7 +241,7 @@ claude plugin update prompts@jrmatherly-skills
 
 **Pull your prompts.** A session pulls the repository in the background at its start, when the last pull is older than `refresh_hours` or when `repo` or `branch` changed. The session does not wait for the pull. `/p sync` pulls at once. If another session is in the middle of a pull, `/p sync` says so and you try again in a minute. With no `repo` set, `/p sync` still reads `local_dir`, the scratchpad, and SnippetsLab again.
 
-**Check the state.** `/p status` prints the counts, the last pull time, the last git error, and any limit that the file walk reached. A failed pull also shows once as a pop-up message. The last good copy of the repository stays in use. `library: 0` after a good pull usually means `folder` is wrong.
+**Check the state.** `/p status` prints the counts, the last pull time, the last git error, and any limit that the file walk reached. A failed pull also shows once as a pop-up message. The last good copy of the repository stays in use. A wrong `folder` or `local_dir` shows as `library: cannot read <path>: <cause>`.
 
 **Reset the copy of the repository.** The plugin keeps it in the `library` folder of its data folder, `~/.claude/plugins/data/prompts-jrmatherly-skills/library` for an install from this marketplace. Delete the `library` folder (the repository copy only), then run `/p sync`. A force-push to your repository needs no reset: each pull fetches the branch by URL and resets to it.
 

@@ -12,7 +12,11 @@ async function callTool($: Mcp, tool: string, args: Record<string, unknown>): Pr
     const first = r.content[0]
     const text = (first?.type === 'text' && first.text) || ''
     if (r.isError) return { error: text || `${tool} failed` }
-    return { value: r.structuredContent ?? JSON.parse(text) }
+    try {
+      return { value: r.structuredContent ?? JSON.parse(text) }
+    } catch {
+      return { error: `${tool} returned no JSON` }
+    }
   } catch (e) {
     return { error: message(e) }
   }
@@ -32,6 +36,7 @@ export async function listSnippets($: Mcp, folder: string): Promise<{ entries: P
 export async function snippetBody($: Mcp, uuid: string): Promise<{ body: string } | { error: string }> {
   const r = await callTool($, 'get_snippet', { snippet_uuid: uuid, ignore_size_limit: true })
   if ('error' in r) return r
-  const fragments: { content: string }[] = r.value?.snippet?.fragments ?? []
-  return { body: fragments.map(f => f.content).join('\n\n').trim() }
+  const fragments: unknown = r.value?.snippet?.fragments
+  const body = Array.isArray(fragments) ? fragments.map(f => f?.content ?? '').join('\n\n').trim() : ''
+  return body ? { body } : { error: 'the snippet has no text' }
 }

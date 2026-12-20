@@ -48,7 +48,7 @@ async function loadIndex($: EngineInterface, cfg: Config): Promise<Index> {
   }
   const none: { entries: PromptEntry[]; error?: string } = { entries: [] }
   const [scratch, library, snippets] = await Promise.all([
-    listScratch($),
+    listScratch($).catch(x => { errors.push(`scratch: ${message(x)}`); return [] }),
     readLibrary($, roots),
     cfg.snippetslabFolder ? listSnippets($, cfg.snippetslabFolder).catch(x => ({ entries: [], error: message(x) })) : none,
   ])
@@ -121,7 +121,11 @@ const split = (s: string): [string, string] => {
   return [head, tail]
 }
 
-const bodyOf = async ($: EngineInterface, entry: PromptEntry) => (entry.body !== undefined ? { body: entry.body } : snippetBody($, entry.ref ?? ''))
+async function bodyOf($: EngineInterface, entry: PromptEntry, label = entry.name): Promise<{ body: string } | { error: string }> {
+  const r = entry.body !== undefined ? { body: entry.body } : await snippetBody($, entry.ref ?? '')
+  if ('error' in r) return { error: `${label}: ${r.error}` }
+  return r.body ? r : { error: `${label} is empty` }
+}
 
 async function resolve($: EngineInterface, cfg: Config, name: string, text: string): Promise<{ entry: PromptEntry; expansion: string } | { error: string }> {
   let entry = find(index.entries, slug(name))
@@ -130,13 +134,12 @@ async function resolve($: EngineInterface, cfg: Config, name: string, text: stri
     entry = find(index.entries, slug(name))
   }
   if (!entry) return { error: `No prompt named ${name}.` }
-  const body = await bodyOf($, entry)
-  if ('error' in body) return { error: `${name}: ${body.error}` }
+  const body = await bodyOf($, entry, name)
+  if ('error' in body) return body
   return { entry, expansion: expand(body.body, text) }
 }
 
-// The test kit refuses a submit from command.run (live it is sent, measured) and keeps a press's consent from
-// the hook beneath, so the input is tested here.
+// Exported for tests: the test kit refuses a submit from command.run (live it is sent, measured) and hides a press's consent from the hook beneath.
 export const sendArgs = (name: string, expansion: string, how = 'Typed /p send'): PromptSubmitArgs => ({ text: expansion, asUser: true, consent: `${how} ${name}` })
 
 async function statusText($: EngineInterface, cfg: Config): Promise<string> {
@@ -154,7 +157,6 @@ async function statusText($: EngineInterface, cfg: Config): Promise<string> {
   ].join('\n')
 }
 
-// One save for /p save and the pane: the reserved-name check, the store, the rebuild.
 async function save($: EngineInterface, cfg: Config, name: string, body: string, how = ''): Promise<{ text: string; isSaved: boolean }> {
   if (RESERVED.includes(slug(name))) return { text: `${slug(name)} is a /p subcommand, so /p could not reach it. Pick another name.`, isSaved: false }
   const saved = await saveScratch($, name, body)
@@ -179,7 +181,6 @@ function listText(): string {
   return lines.length ? lines.join('\n') : 'No prompts.'
 }
 
-// Every typed word must appear in the name, an alias, the description or the source.
 const matching = (q: string) => {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
   return rows().filter(r => {
@@ -202,7 +203,7 @@ async function pick($: EngineInterface, x: PromptEntry, isSend: boolean): Promis
   isPicking = true
   try {
     const body = await bodyOf($, x)
-    if ('error' in body) return $.ui.toast(`${x.name}: ${body.error}`)
+    if ('error' in body) return $.ui.toast(body.error)
     // Closed first: a focused pane holds the keys, which may refuse the fill as a dialog's.
     await $.ui.close({ id: PANE })
     const text = expand(body.body, '')
@@ -214,7 +215,6 @@ async function pick($: EngineInterface, x: PromptEntry, isSend: boolean): Promis
   }
 }
 
-// Saves the box when it holds a draft, else the remembered draft.
 async function saveDraft($: EngineInterface, cfg: Config, name: string): Promise<void> {
   if (isPicking) return
   isPicking = true
@@ -303,7 +303,7 @@ export const register: Register = (on, options) => {
     if ('error' in found) return shown(found.error)
     const filled = await $.prompt.fill({ text: found.expansion, mode: 'replace' })
     return shown(fillReply(filled, found.entry.name, found.expansion))
-  })
+  }).catch(($, e, next) => shown(`/p failed: ${next.error.message ?? next.error.kind}`))
 
   // The engine does not apply a rewrite to a slash command's line, so skip the lookups too.
   on('prompt.submit', async ($, e, next) => {
@@ -314,16 +314,16 @@ export const register: Register = (on, options) => {
     const bodies = new Map<string, string>()
     const unknown: string[] = []
     await Promise.all(names.map(async name => {
-      // No reread on a miss, unlike /p: it would walk the library and call SnippetsLab on every send.
+      // No reread on a miss, unlike /p: it would walk the library and call SnippetsLab on every send with an unknown name.
       const entry = find(index.entries, slug(name))
       if (!entry) return void unknown.push(`;;${name}`)
-      const body = await bodyOf($, entry)
-      if ('error' in body) return $.ui.toast(`;;${name}: ${body.error}`)
+      const body = await bodyOf($, entry, `;;${name}`)
+      if ('error' in body) return $.ui.toast(body.error)
       bodies.set(name, expand(body.body, ''))
     }))
     if (unknown.length) $.ui.toast(`no prompt named ${unknown.join(', ')}`)
     return next({ ...e, text: replaceTriggers(e.text, bodies) })
-  })
+  }).catch(($, e, next) => next(e))
 
   // Every keystroke passes here, so the hook makes no $ calls.
   on('prompt.edit', async ($, e, next) => {
@@ -332,7 +332,7 @@ export const register: Register = (on, options) => {
     return after
   })
 
-  // An undo or the engine's own write is the person's draft; a recall, another plugin's fill or a clear is not.
+  // An undo or the engine's own write is the person's draft; a recall, any plugin's fill (this one's too) or a clear is not.
   on('prompt.change', async ($, e, next) => {
     if (!['history', 'plugin', 'clear'].includes(e.origin.kind) && isDraft(e.text)) draft = e.text
     return next(e)

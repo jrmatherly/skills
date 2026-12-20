@@ -45,8 +45,8 @@ export async function readLibrary($: Pick<EngineInterface, 'fs'>, roots: string[
   let capped: string | undefined
   const walk = async (dir: string, depth: number): Promise<void> => {
     // A root that can't be listed is reported (a mistyped local_dir or folder); a subfolder gone mid-walk is not.
-    const list = await $.fs.list(dir).catch(() => {
-      if (depth === 0) errors.push(`cannot read ${dir}`)
+    const list = await $.fs.list(dir).catch(x => {
+      if (depth === 0) errors.push(`cannot read ${dir}: ${message(x)}`)
       return []
     })
     for (const e of list.sort((a, b) => (a.name < b.name ? -1 : 1))) {
@@ -59,7 +59,11 @@ export async function readLibrary($: Pick<EngineInterface, 'fs'>, roots: string[
       } else if (e.kind === 'file' && lower.endsWith('.md') && lower !== 'readme.md' && e.size <= maxBytes) {
         if (files++ >= maxFiles) capped = `stopped after ${maxFiles} files`
         else {
-          const text = await $.fs.read(path).catch(() => undefined) // gone or unreadable since the listing
+          // A file gone since the listing is skipped. fs.read documents no wording for a missing file, so ENOENT is matched anywhere.
+          const text = await $.fs.read(path).catch(x => {
+            if (!/ENOENT/.test(message(x))) errors.push(`cannot read ${path}: ${message(x)}`)
+            return undefined
+          })
           const entry = text === undefined ? null : parseLibraryFile(path, text)
           if (entry) entries.push(entry)
         }

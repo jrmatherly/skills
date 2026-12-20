@@ -21,7 +21,7 @@ export async function saveScratch($: Store, name: string, body: string): Promise
   try {
     isReplaced = typeof (await $.store.get(PREFIX + key)) === 'string'
     await $.store.set(PREFIX + key, body)
-  } catch (x) { return { error: `"${key}" was not saved: ${message(x)}` } } // the store's own cap
+  } catch (x) { return { error: `"${key}" was not saved: ${message(x)}` } } // e.g. the store's own size cap
   return { ...entry(key, body), isReplaced }
 }
 

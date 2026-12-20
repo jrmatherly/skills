@@ -54,3 +54,15 @@ test('a rejecting connect is an error, not a throw', async () => {
   expect(await listSnippets({ mcp: { connect, call } }, 'Prompts')).toEqual({ entries: [], error: 'mcp down' })
   expect(await snippetBody({ mcp: { connect, call } }, 'U1')).toEqual({ error: 'mcp down' })
 })
+
+test('a snippet with no text, or no fragments list, is an error', async () => {
+  for (const snippet of [{ fragments: [{ content: '  ' }, { content: '\n' }] }, { fragments: 'x' }, {}]) {
+    const call = (async () => text({ snippet })) as Mcp['call']
+    expect(await snippetBody({ mcp: { connect: connected, call } }, 'U1')).toEqual({ error: 'the snippet has no text' })
+  }
+})
+
+test('a reply that is not JSON says so', async () => {
+  const call = (async () => ({ content: [{ type: 'text', text: 'oops' }], isError: false })) as Mcp['call']
+  expect(await listSnippets({ mcp: { connect: connected, call } }, 'P')).toEqual({ entries: [], error: 'search_snippets returned no JSON' })
+})

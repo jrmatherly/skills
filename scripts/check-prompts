@@ -1,9 +1,10 @@
 #!/bin/bash
 # Check the prompts plugin (plugins/prompts): claude plugin validate, a tsc
 # type-check against the engine's declarations (skipped with --no-types, as CI
-# has none) and its claude plugin test suite.
-# The type lookup and the test copy come from scripts/check-jstack, so one
-# "Refresh the mod types" procedure (README) serves both.
+# has none), a docs check that README.md and CHEATSHEET.md name every /p
+# subcommand, and its claude plugin test suite.
+# The type lookup and the test copy are copies of scripts/check-jstack's: change
+# both together, so one "Refresh the mod types" procedure (README) serves both.
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
 no_types=false
