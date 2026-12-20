@@ -4,7 +4,7 @@
 
 1. Run `/plugin configure prompts@jrmatherly-skills` and set `repo` (a git URL) or `local_dir` (a folder of `.md` prompts).
 2. Start a new session.
-3. Run `/p sync`, then `/p status`: it lists how many prompts each source has.
+3. Run `/p sync`, then `/p status`. Its `library:` line counts the prompts from `repo` and `local_dir` together.
 
 ## Commands
 
@@ -46,6 +46,7 @@ A sent prompt is no longer a draft. An up-arrow recall becomes one only when you
 ## When something is wrong
 
 - `No prompt named x.` for a new repository file: run `/p sync`.
+- `sync: <error>` in `/p status`: the last pull failed. For a private repository, see "Private repositories" in the README.
 - `library: cannot read <path>`: check the `folder` or `local_dir` option.
 - `snippetslab: not connected`: connect the MCP server named `snippetslab`.
 - `No draft to save.`: type the draft first, or use `/p save <name> <text>`.

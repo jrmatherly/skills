@@ -114,7 +114,7 @@ const RESERVED = ['send', 'save', 'rm', 'sync', 'status', 'list', 'help']
 const PANE = 'prompts'
 const README = 'https://github.com/jrmatherly/skills/tree/main/plugins/prompts'
 const SETUP = 'To add your prompts, run /plugin configure prompts@jrmatherly-skills, set repo or local_dir, then start a new session.'
-const setupHint = (cfg: Config) => (cfg.repo || cfg.localDir ? [] : [SETUP])
+const setupHint = (cfg: Config) => (cfg.repo || cfg.localDir || cfg.snippetslabFolder ? [] : [SETUP])
 const query = atom({ plugin: 'prompts', key: 'query' } as const, '')
 const draftName = atom({ plugin: 'prompts', key: 'draftName' } as const, '')
 const shown = (text: string) => ({ text, isTextDisplayOnly: true as const })

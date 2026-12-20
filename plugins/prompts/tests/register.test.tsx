@@ -545,6 +545,17 @@ test('with a local folder and no repository, /p sync gives no setup hint', { opt
   expect((await p($, 'status')).text).not.toContain('/plugin configure')
 })
 
+for (const [what, options] of [['a repository', { repo: REPO }], ['a SnippetsLab folder', { snippetslab_folder: 'Prompts' }]] as const) {
+  test(`with only ${what}, /p status gives no setup hint`, { options }, async ($, on) => {
+    const w = world(on, {})
+    on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '' } as never }))
+    on('mcp.connect', () => ({ value: { isConnected: false, server: 'snippetslab', reason: 'unlisted' } }) as never)
+    await start($)
+    await w.clock.settle()
+    expect((await p($, 'status')).text).not.toContain('/plugin configure')
+  })
+}
+
 // The kit refuses a non-number refresh_hours before the mod loads, so the fallback is tested here.
 test('a blank or missing refresh_hours counts as 6', () => {
   expect([undefined, null, '', '  ', 'x', -1].map(refreshHours)).toEqual([6, 6, 6, 6, 6, 6])
