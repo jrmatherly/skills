@@ -179,9 +179,18 @@ const line = (x: PromptEntry, isShadowed: boolean) =>
   `${x.name} (${x.source})${x.description ? `: ${x.description}` : ''}${isShadowed ? ' (shadowed)' : ''}`
 const rows = () => [...index.entries.map(x => ({ x, isShadowed: false })), ...index.shadowed.map(x => ({ x, isShadowed: true }))]
 
+// The command row draws markdown: one bold heading per source, then a bullet per prompt.
+const SOURCES = ['scratch', 'library', 'snippetslab'] as const
+const bullet = (x: PromptEntry, isShadowed: boolean) =>
+  `- \`${x.name}\`${x.description ? `: ${x.description}` : ''}${isShadowed ? ' *(shadowed)*' : ''}`
+
 function listText(): string {
-  const lines = rows().map(r => line(r.x, r.isShadowed))
-  return lines.length ? lines.join('\n') : 'No prompts.'
+  const all = rows()
+  if (!all.length) return 'No prompts.'
+  return SOURCES.flatMap(source => {
+    const group = all.filter(r => r.x.source === source)
+    return group.length ? [[`**${source}** (${group.length})`, ...group.map(r => bullet(r.x, r.isShadowed))].join('\n')] : []
+  }).join('\n\n')
 }
 
 const matching = (q: string) => {

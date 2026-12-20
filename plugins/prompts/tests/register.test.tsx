@@ -618,7 +618,7 @@ test('subcommands ignore case, and /p status flags a reserved alias', { options:
   const w = world(on, { '/prompts/review.md': '---\naliases: [send]\n---\nReview' })
   await start($)
   await w.clock.settle()
-  expect((await p($, 'LIST')).text).toBe('review (library)')
+  expect((await p($, 'LIST')).text).toBe('**library** (1)\n- `review`')
   expect((await p($, 'Status')).text).toContain('send: a reserved name, so /p send cannot reach it; ;;send still works')
   expect(w.fills).toEqual([])
 })
@@ -630,7 +630,7 @@ test('/p list prints every entry, marking shadowed ones', { options: LOCAL }, as
   await p($, 'save x mine')
   const out = await p($, 'list')
   expect(out).toEqual({
-    text: ['x (scratch)', 'review (library): Review the diff', 'x (library) (shadowed)'].join('\n'),
+    text: '**scratch** (1)\n- `x`\n\n**library** (2)\n- `review`: Review the diff\n- `x` *(shadowed)*',
     isTextDisplayOnly: true,
   })
 })
@@ -744,7 +744,7 @@ test('/p with the pane not placed prints the list and closes the pane', { option
   await start($)
   await w.clock.settle()
   expect(await p($, '')).toEqual({
-    text: ['notes (library)', 'plan (library): Plan a change', 'review (library): Review the diff'].join('\n'),
+    text: '**library** (3)\n- `notes`\n- `plan`: Plan a change\n- `review`: Review the diff',
     isTextDisplayOnly: true,
   })
   expect(w.closed).toEqual(['prompts'])
