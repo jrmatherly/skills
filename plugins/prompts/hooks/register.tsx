@@ -98,7 +98,7 @@ async function sync($: EngineInterface, cfg: Config, force = false): Promise<Syn
     status = { ...before, error: message(x) }
     await $.store.set('sync', status) // kept, so the next session compares against it and stays quiet
   }
-  if (status.error && status.error !== before.error) $.ui.toast(`prompts: ${status.error}`)
+  if (status.error && status.error !== before.error) $.ui.toast(`${status.error}`)
   if (force || status.lastSync !== before.lastSync) await rebuildIndex($, cfg)
   return status
 }
@@ -190,7 +190,7 @@ const matching = (q: string) => {
 
 // Not awaited: submit waits for idle, past a hook's 10 s budget while a turn runs (measured).
 function fire($: EngineInterface, name: string, args: PromptSubmitArgs): void {
-  const fail = (why: string) => $.ui.toast(`prompts: send ${name}: ${why}`)
+  const fail = (why: string) => $.ui.toast(`send ${name}: ${why}`)
   void $.prompt.submit(args).then(r => { if (r.drop) fail(r.drop) }, x => fail(message(x)))
 }
 
@@ -202,13 +202,13 @@ async function pick($: EngineInterface, x: PromptEntry, isSend: boolean): Promis
   isPicking = true
   try {
     const body = await bodyOf($, x)
-    if ('error' in body) return $.ui.toast(`prompts: ${x.name}: ${body.error}`)
+    if ('error' in body) return $.ui.toast(`${x.name}: ${body.error}`)
     // Closed first: a focused pane holds the keys, which may refuse the fill as a dialog's.
     await $.ui.close({ id: PANE })
     const text = expand(body.body, '')
     if (isSend) return fire($, x.name, sendArgs(x.name, text, 'Pressed Send on'))
     const filled = await $.prompt.fill({ text, mode: 'replace' })
-    if (!filled.isFilled) $.ui.toast(`prompts: ${notFilled(filled, x.name)}`)
+    if (!filled.isFilled) $.ui.toast(`${notFilled(filled, x.name)}`)
   } finally {
     isPicking = false
   }
@@ -219,13 +219,13 @@ async function saveDraft($: EngineInterface, cfg: Config, name: string): Promise
   if (isPicking) return
   isPicking = true
   try {
-    if (!name.trim()) return $.ui.toast('prompts: Type a name for the draft first.')
+    if (!name.trim()) return $.ui.toast('Type a name for the draft first.')
     const box = (await $.prompt.read()).text
     const isBox = isDraft(box)
     const body = isBox ? box : draft
-    if (!body) return $.ui.toast('prompts: No draft to save. Type one in the prompt box first.')
+    if (!body) return $.ui.toast('No draft to save. Type one in the prompt box first.')
     const saved = await save($, cfg, name, body, ` from ${isBox ? 'the prompt box' : 'your last draft'} (${[...body].length} characters)`)
-    $.ui.toast(`prompts: ${saved.text}`)
+    $.ui.toast(`${saved.text}`)
     if (saved.isSaved) await update($, draftName, () => '')
   } finally {
     isPicking = false
@@ -253,7 +253,7 @@ export const register: Register = (on, options) => {
       argumentHint: '[name] [text] | list | save | send | rm | sync | status | help',
     })
     // Side by side: rebuildIndex's generation counter keeps a slow first build from overwriting the sync's rebuild.
-    void Promise.all([rebuildIndex($, cfg), sync($, cfg)]).catch(x => $.ui.toast(`prompts: ${message(x)}`))
+    void Promise.all([rebuildIndex($, cfg), sync($, cfg)]).catch(x => $.ui.toast(`${message(x)}`))
     return next(e)
   })
 
@@ -318,10 +318,10 @@ export const register: Register = (on, options) => {
       const entry = find(index.entries, slug(name))
       if (!entry) return void unknown.push(`;;${name}`)
       const body = await bodyOf($, entry)
-      if ('error' in body) return $.ui.toast(`prompts: ;;${name}: ${body.error}`)
+      if ('error' in body) return $.ui.toast(`;;${name}: ${body.error}`)
       bodies.set(name, expand(body.body, ''))
     }))
-    if (unknown.length) $.ui.toast(`prompts: no prompt named ${unknown.join(', ')}`)
+    if (unknown.length) $.ui.toast(`no prompt named ${unknown.join(', ')}`)
     return next({ ...e, text: replaceTriggers(e.text, bodies) })
   })
 

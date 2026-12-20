@@ -140,7 +140,7 @@ test('a failed sync toasts once per new error, and other sources still work', { 
   await w.clock.settle()
   await start($)
   await w.clock.settle()
-  expect(w.toasts).toEqual(['prompts: git fetch failed (128): fatal: could not read Username'])
+  expect(w.toasts).toEqual(['git fetch failed (128): fatal: could not read Username'])
   stderr = 'fatal: unable to access'
   await start($)
   await w.clock.settle()
@@ -170,7 +170,7 @@ test('a missing plugin data folder toasts once', { options: { repo: REPO, ...LOC
   await w.clock.settle()
   await start($)
   await w.clock.settle()
-  expect(w.toasts).toEqual(['prompts: no plugin data folder'])
+  expect(w.toasts).toEqual(['no plugin data folder'])
   await p($, 'review x')
   expect(w.fills.map(f => f.text)).toEqual(['Review x'])
 })
@@ -199,7 +199,7 @@ test('a SnippetsLab trigger awaits its body', { options: { snippetslab_folder: '
   await send($, 'x ;;snip')
   await send($, ';;gone and ;;snip')
   expect(w.submitted).toEqual(['x S', ';;gone and S'])
-  expect(w.toasts).toEqual(['prompts: ;;gone: snippet not found'])
+  expect(w.toasts).toEqual([';;gone: snippet not found'])
 })
 
 test('a slash command is passed on untouched', { options: LOCAL }, async ($, on) => {
@@ -218,7 +218,7 @@ test('an unknown ;;name toasts and passes the text on, and a bare ;; is left alo
   await send($, 'try ;;nope and ;;review')
   await send($, 'just ;; here')
   expect(w.submitted).toEqual(['try ;;nope and Review', 'just ;; here'])
-  expect(w.toasts).toEqual(['prompts: no prompt named ;;nope'])
+  expect(w.toasts).toEqual(['no prompt named ;;nope'])
 })
 
 test('unknown ;;names share one toast, ;;----- is not a trigger, and case is ignored', { options: LOCAL }, async ($, on) => {
@@ -227,7 +227,7 @@ test('unknown ;;names share one toast, ;;----- is not a trigger, and case is ign
   await w.clock.settle()
   await send($, ';;a ;;b ;;----- please ;;Review now')
   expect(w.submitted).toEqual([';;a ;;b ;;----- please Review the diff now'])
-  expect(w.toasts).toEqual(['prompts: no prompt named ;;a, ;;b'])
+  expect(w.toasts).toEqual(['no prompt named ;;a, ;;b'])
 })
 
 test("another session's, a task's or another plugin's text is not expanded", { options: LOCAL }, async ($, on) => {
@@ -445,7 +445,7 @@ test('a new sync error toasts once', { options: { repo: REPO } }, async ($, on) 
   await start($)
   await w.clock.settle()
   expect((await p($, 'sync')).text).toBe('Sync failed: git fetch failed (128): fatal: no')
-  expect(w.toasts).toEqual(['prompts: git fetch failed (128): fatal: no'])
+  expect(w.toasts).toEqual(['git fetch failed (128): fatal: no'])
 })
 
 test('/p status lists sources, counts, last sync and errors', { options: { repo: REPO, ...LOCAL, snippetslab_folder: 'Prompts' } }, async ($, on) => {
@@ -520,7 +520,7 @@ test('/p send review submits with consent and returns at once', { options: LOCAL
   expect(await p($, 'send review auth.ts')).toEqual({ text: 'Sent review.', isTextDisplayOnly: true })
   await w.clock.settle()
   // The kit's host check refuses a submit from command.run, so the voided call's catch toasts; live, it is sent.
-  expect(w.toasts).toEqual([expect.stringMatching(/^prompts: send review: .*prompt\.submit/)])
+  expect(w.toasts).toEqual([expect.stringMatching(/^send review: .*prompt\.submit/)])
   expect(w.fills).toEqual([])
   expect((await p($, 'send nope')).text).toBe('No prompt named nope.')
 })
@@ -680,13 +680,13 @@ test('Save draft saves the box, else the remembered draft, then clears the name'
   w.setBox('in the box')
   await ui.input({ key: 'name', text: 'boxed', kind: 'change' })
   await ui.press({ key: 'save' })
-  expect(w.toasts).toEqual(['prompts: Saved boxed from the prompt box (10 characters).'])
+  expect(w.toasts).toEqual(['Saved boxed from the prompt box (10 characters).'])
   expect((await ui.find({ type: 'Input', key: 'name' }))?.props.value).toBe('')
   expect(await ui.findAll({ type: 'Button', key: 'fill:scratch:boxed' })).toHaveLength(1)
   await type($, w, ' too')
   w.setBox('')
   await ui.input({ key: 'name', text: 'boxed' }) // Enter in the name field
-  expect(w.toasts.at(-1)).toBe('prompts: Replaced boxed from your last draft (14 characters).')
+  expect(w.toasts.at(-1)).toBe('Replaced boxed from your last draft (14 characters).')
   await p($, 'boxed')
   expect(w.fills.map(f => f.text)).toEqual(['in the box too'])
   await ui.unmount()
@@ -706,10 +706,10 @@ test('Save draft refuses an empty name, no draft, a reserved name and 64 KiB', {
   w.setBox('x'.repeat(64 * 1024 + 1))
   await ui.input({ key: 'name', text: 'big' })
   expect(w.toasts).toEqual([
-    'prompts: Type a name for the draft first.',
-    'prompts: No draft to save. Type one in the prompt box first.',
-    'prompts: list is a /p subcommand, so /p could not reach it. Pick another name.',
-    'prompts: "big" is over 64 KiB, so it was not saved.',
+    'Type a name for the draft first.',
+    'No draft to save. Type one in the prompt box first.',
+    'list is a /p subcommand, so /p could not reach it. Pick another name.',
+    '"big" is over 64 KiB, so it was not saved.',
   ])
   expect((await p($, 'list')).text).not.toContain('scratch')
   await ui.unmount()
