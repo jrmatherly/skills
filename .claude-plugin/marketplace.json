@@ -154,6 +154,11 @@
         "path": "skills/k8s-upgrade-readiness",
         "sha": "e4e1e7e5fb71fc0d1f058ae68f1feb338dd6bcd7"
       }
+    },
+    {
+      "name": "prompts",
+      "description": "A prompt library: fill or send saved prompts from a git repository, a local folder, a scratchpad and SnippetsLab",
+      "source": "./plugins/prompts"
     }
   ]
 }

@@ -1,0 +1,16 @@
+{
+  "name": "prompts",
+  "description": "A prompt library: fill or send saved prompts from a git repository, a local folder, a scratchpad and SnippetsLab, with /p and ;;name",
+  "author": { "name": "Jason Matherly" },
+  "types": "./types/index.d.ts",
+  "homepage": "https://github.com/jrmatherly/skills/tree/main/plugins/prompts",
+  "license": "MIT",
+  "userConfig": {
+    "repo": { "type": "string", "title": "Repository", "description": "Git URL (https or ssh) of the prompt repository; empty for none", "default": "" },
+    "branch": { "type": "string", "title": "Branch", "description": "Branch of the repository to read", "default": "main" },
+    "folder": { "type": "string", "title": "Folder", "description": "Folder inside the repository that holds the prompts; empty for the root", "default": "" },
+    "local_dir": { "type": "directory", "title": "Local folder", "description": "A local folder of prompts, read in place; empty for none", "default": "" },
+    "snippetslab_folder": { "type": "string", "title": "SnippetsLab folder", "description": "SnippetsLab folder whose snippets are prompts; empty turns SnippetsLab off", "default": "" },
+    "refresh_hours": { "type": "number", "title": "Refresh hours", "description": "Hours between repository pulls; 0 pulls only on /p sync", "default": 6, "min": 0 }
+  }
+}

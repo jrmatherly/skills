@@ -17,6 +17,7 @@ Companion to [jrmatherly/dotfiles](https://github.com/jrmatherly/dotfiles), whos
 | --- | --- |
 | [`jstack`](plugins/jstack) | Jason's agent workflows: the `j-mode` router and its playbooks, design and review panels (`architect`, `arena`, `interrogate`, `swarm`), `how`/`why` investigations, verification, and 24 `principle-*` skills. Run `/jstack:j-mode`. |
 | [`resume`](plugins/resume) | Resumes and the job search: ATS checks, bullets and metrics, tailoring to a posting, cover letters, LinkedIn, interview prep, offers and negotiation |
+| [`prompts`](plugins/prompts) | A prompt library: `/p <name>` fills the prompt box with a saved prompt, `;;name` expands one on send, and `/p` opens a picker. The prompts come from your own git repository or local folder, a scratchpad, and SnippetsLab. See its [README](plugins/prompts/README.md) |
 | `k8s-*` (14 entries) | Kubernetes troubleshooting from [k8s-servant/k8s-skills](https://github.com/k8s-servant/k8s-skills), fetched from upstream at a pinned commit. See [Kubernetes skills from k8s-servant](#kubernetes-skills-from-k8s-servant) |
 
 ### jstack
@@ -118,6 +119,7 @@ This repo is public: both installers clone it anonymously over HTTPS, no GitHub 
 claude plugin marketplace add jrmatherly/skills
 claude plugin install jstack@jrmatherly-skills
 claude plugin install resume@jrmatherly-skills
+claude plugin install prompts@jrmatherly-skills
 ```
 
 The plugins have no `version`, so updates follow this repo's commits. Refresh the marketplace, then update each plugin, and restart Claude Code:
@@ -126,6 +128,7 @@ The plugins have no `version`, so updates follow this repo's commits. Refresh th
 claude plugin marketplace update jrmatherly-skills
 claude plugin update jstack@jrmatherly-skills
 claude plugin update resume@jrmatherly-skills
+claude plugin update prompts@jrmatherly-skills
 ```
 
 The first command alone only refreshes the catalog: an installed plugin stays on the commit it was installed from.
@@ -141,7 +144,7 @@ Avoid `--all`: the CLI also finds the plugins' skills under `plugins/` and this 
 
 ## Checks
 
-`.github/workflows/check.yml` runs on every pull request and push to `main`: shellcheck over the scripts, hooks and tests, the `wordmerge`, `rebase-patches` and `guard-generated` tests under `jstack/tests/`, `scripts/check-resume`, `scripts/check-marketplace`, `scripts/check-jstack --no-types` (validate and `claude plugin test`, no login needed) and the j-mode scripts' Bun tests, plus a gitleaks job over the whole history. The job installs the current Claude Code release on purpose: a validate or test failure after a Claude Code update is news about the mod, not noise. The type-check and the full `scripts/sync-jstack` stay local, since they need the declarations `/plugin-authoring` writes.
+`.github/workflows/check.yml` runs on every pull request and push to `main`: shellcheck over the scripts, hooks and tests, the `wordmerge`, `rebase-patches` and `guard-generated` tests under `jstack/tests/`, `scripts/check-resume`, `scripts/check-marketplace`, `scripts/check-jstack --no-types`, `scripts/check-prompts --no-types` (each runs validate and `claude plugin test`, no login needed; check-prompts also checks that its docs name every `/p` subcommand) and the j-mode scripts' Bun tests, plus a gitleaks job over the whole history. The job installs the current Claude Code release on purpose: a validate or test failure after a Claude Code update is news about the mod, not noise. The type-check and the full `scripts/sync-jstack` stay local, since they need the declarations `/plugin-authoring` writes.
 
 Contributing from a clone: run `git config core.hooksPath .githooks` once, so the gitleaks pre-push hook scans what you push (it skips with a note when gitleaks is not installed).
 
@@ -205,7 +208,7 @@ Keep one area per patch, so an upstream change breaks one patch, not all. The ex
 
 ### Refresh the mod types
 
-`check-jstack` type-checks the mod against the declarations Claude Code itself writes. `/plugin-authoring`, run once in a session, leaves `claude-code.d.ts` for the installed version under `/tmp/claude-<uid>/bundled-skills/<version>/…/plugin-authoring/types/`. The script resolves the file in this order and says which it used (`check-jstack: declarations from <path>`):
+`check-jstack` type-checks the mod against the declarations Claude Code itself writes, and `scripts/check-prompts` uses the same declarations for the `prompts` plugin. `/plugin-authoring`, run once in a session, leaves `claude-code.d.ts` for the installed version under `/tmp/claude-<uid>/bundled-skills/<version>/…/plugin-authoring/types/`. The script resolves the file in this order and says which it used (`check-jstack: declarations from <path>`):
 
 1. `JSTACK_CLAUDE_TYPES=<file>`, when set.
 2. The temp copy matching `claude --version`, copied to `~/.cache/jstack/claude-code-<version>.d.ts` as it is found: macOS's `tmp_cleaner` empties `/tmp` after 3 idle days.

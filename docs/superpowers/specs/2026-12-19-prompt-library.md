@@ -15,7 +15,7 @@ Asked and answered in the session that wrote this spec. The owner asked for the 
 
 1. **A plugin with a hooks module ("mod"), `plugins/prompts/` in `jrmatherly/skills`**, installable by anyone from the public marketplace. Not part of jstack: jstack's mod draws the step band and nothing else, and a prompt library is a separate concern.
 2. **Each person brings their own prompts.** Plugin options (`userConfig`) name a git repository and branch, a folder inside it, and/or a local folder. Nothing in the plugin names the owner.
-3. **Sources behind one list:** the library (Markdown files), the scratchpad (text saved from the prompt box, kept in the plugin's store), and SnippetsLab (one folder, read-only, off unless named).
+3. **Sources behind one list:** the library (Markdown files), the scratchpad (text or the current draft saved with `/p save` or the pane, kept in the plugin's store), and SnippetsLab (one folder, read-only, off unless named).
 4. **SnippetsLab is read-only.** `/p save` writes to the scratchpad only. SnippetsLab's MCP server can create snippets but cannot edit or delete them, so a scratchpad there could never be tidied.
 5. **Fill, then send yourself.** `/p <name>` puts the prompt in the box. Sending without a look is `/p send <name>`, gated on the probe in plan Task 1.
 6. **Desktop and terminal both.** Every core path works on both. `;;name` typeahead is a terminal extra.
@@ -31,13 +31,13 @@ Asked and answered in the session that wrote this spec. The owner asked for the 
 | `$.session.surfaces()` | `[]` early in the session, `["desktop"]` later. The trigger for the attach was not found |
 | `$.ui.copy`, `$.ui.open` (pane) | `isCopied: true`, `isPlaced: true` once attached. `no-surface` before. The owner saw the pane as a "Plugin ptest" tab with its text and a working Button |
 | `prompt.submit` rewrite of `;;pt` in a plain prompt | **Yes in Desktop**: "hello ;;pt" arrived as "hello PTEST submit expansion" |
-| `prompt.autocomplete` row for `;;` | **Not drawn in Desktop** (owner's screenshot). Terminal untested |
+| `prompt.autocomplete` row for `;;` | **Not drawn in Desktop** (owner's screenshot). **Drawn in the terminal** (`;;rec` showed `;;recovered  library`, plan Task 11) |
 | `$.mcp.connect('snippetslab')` | `isConnected: true` |
 | `$.process.run(['git','ls-remote',…])` | exit 0 |
 | `SSH_AUTH_SOCK` in the mod's processes | set (Desktop) |
 | `CLAUDE_PLUGIN_DATA` (via `$.process.hookEnv()`) | `~/.claude/plugins/data/<plugin>/` |
 | `$.prompt.submit({ asUser: true })` from a pane Button | The press hook **timed out at 10 s** (`ui.press … did not answer within 10000ms`) while a turn was running: submit waits for idle unless `wait: false`. A press must not await it. The submit itself still went through: "PTEST pane button submit" arrived as the owner's prompt once the session was idle |
-| `$.prompt.submit` from a command | **Not run.** Plan Task 1 settles it |
+| `$.prompt.submit` from a command | **Yes** (plan Task 1 Step 6, measured with a `/pprobe` dev mod that fires the submit without awaiting it). Terminal with `--plugin-dir`: sent and answered, labelled "Prompt from the pprobe plugin". Desktop: sent as the owner's prompt and answered. The test kit rejects it in every form, so only a live session settles it |
 
 From the 2.1.352 mod types and docs (read, not run):
 
@@ -84,7 +84,8 @@ A name in several sources resolves scratch, then library, then SnippetsLab. With
 - `/p`: opens the picker pane: an `Input` that filters as you type, and per prompt its name, source and description with **Fill** and **Send** buttons. Where the pane is not placed (the app not attached yet, or no surface), the command prints the list instead.
 - `/p <name> [text]`: fills the box with the expanded prompt. When the fill is refused, the command prints the expansion and says `;;<name>` in a plain prompt sends the same text.
 - `/p send <name> [text]`: submits as the person's own prompt (Task 1 gate).
-- `/p save <name> [text]`: saves `text`, or the current draft when no text is given, to the scratchpad.
+- `/p save <name> [text]`: saves `text` to the scratchpad. With no `text` it saves the person's last draft. Typing the command replaces the draft, so the box is empty by then (measured, plan Task 11); a `prompt.edit` hook remembers the draft as it is typed (measured, plan Outcome). The pane's **Save draft** row saves the box, or that draft.
+- `/p help`: prints the plugin's `CHEATSHEET.md`.
 - `/p list`: every entry, shadowed ones marked.
 - `/p rm <name>`: removes a scratchpad entry.
 - `/p sync`: pulls the repository now.
