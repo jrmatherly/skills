@@ -126,7 +126,7 @@ A prompt's own name wins over another prompt's alias.
 
 ## Use
 
-`/p help` prints a one-page cheat sheet of everything below.
+`/p help` prints a short cheat sheet of the commands, the picker and saving a draft; this README has the rest.
 
 ### `/p` commands
 
