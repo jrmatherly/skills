@@ -1,5 +1,11 @@
 # prompts cheat sheet
 
+## First run
+
+1. Run `/plugin configure prompts@jrmatherly-skills` and set `repo` (a git URL) or `local_dir` (a folder of `.md` prompts).
+2. Start a new session.
+3. Run `/p sync`, then `/p status`: it lists how many prompts each source has.
+
 ## Commands
 
 - `/p` opens the picker.

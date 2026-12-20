@@ -113,6 +113,8 @@ const FROM_BOX = new Set<PromptOrigin['kind'] | undefined>([undefined, 'composer
 const RESERVED = ['send', 'save', 'rm', 'sync', 'status', 'list', 'help']
 const PANE = 'prompts'
 const README = 'https://github.com/jrmatherly/skills/tree/main/plugins/prompts'
+const SETUP = 'To add your prompts, run /plugin configure prompts@jrmatherly-skills, set repo or local_dir, then start a new session.'
+const setupHint = (cfg: Config) => (cfg.repo || cfg.localDir ? [] : [SETUP])
 const query = atom({ plugin: 'prompts', key: 'query' } as const, '')
 const draftName = atom({ plugin: 'prompts', key: 'draftName' } as const, '')
 const shown = (text: string) => ({ text, isTextDisplayOnly: true as const })
@@ -152,6 +154,7 @@ async function statusText($: EngineInterface, cfg: Config): Promise<string> {
     // the URL is left out: it can hold a token
     ...(cfg.repo ? [`repo (${cfg.branch}): last sync ${s.lastSync ? new Date(s.lastSync).toISOString() : 'never'}`] : []),
     ...(s.error ? [`sync: ${s.error}`] : []),
+    ...setupHint(cfg),
     ...index.errors,
     ...index.entries.flatMap(x => [x.name, ...x.aliases]).filter(n => RESERVED.includes(n)).map(n => `${n}: a reserved name, so /p ${n} cannot reach it; ;;${n} still works`),
   ].join('\n')
@@ -281,7 +284,7 @@ export const register: Register = (on, options) => {
       }
       case 'sync': {
         const status = await sync($, cfg, true)
-        if (!cfg.repo) return shown('Reread the prompts (no repository is set).')
+        if (!cfg.repo) return shown(['Reread the prompts (no repository is set).', ...setupHint(cfg)].join(' '))
         if (status.isBusy) return shown('Another session is syncing now. Run /p sync again in a minute.')
         return shown(status.error ? `Sync failed: ${status.error}` : 'Synced.')
       }

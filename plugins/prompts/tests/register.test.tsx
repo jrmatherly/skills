@@ -528,6 +528,23 @@ test('/p sync forces a fetch and rebuilds', { options: { repo: REPO } }, async (
   expect(w.fills.map(f => f.text)).toEqual(['Review'])
 })
 
+test('with no repository or local folder, /p sync and /p status say how to set one', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  const hint = 'To add your prompts, run /plugin configure prompts@jrmatherly-skills, set repo or local_dir, then start a new session.'
+  expect((await p($, 'sync')).text).toBe(`Reread the prompts (no repository is set). ${hint}`)
+  expect((await p($, 'status')).text!.split('\n')).toContain(hint)
+})
+
+test('with a local folder and no repository, /p sync gives no setup hint', { options: { ...LOCAL } }, async ($, on) => {
+  const w = world(on, { '/prompts/review.md': 'Review' })
+  await start($)
+  await w.clock.settle()
+  expect((await p($, 'sync')).text).toBe('Reread the prompts (no repository is set).')
+  expect((await p($, 'status')).text).not.toContain('/plugin configure')
+})
+
 // The kit refuses a non-number refresh_hours before the mod loads, so the fallback is tested here.
 test('a blank or missing refresh_hours counts as 6', () => {
   expect([undefined, null, '', '  ', 'x', -1].map(refreshHours)).toEqual([6, 6, 6, 6, 6, 6])
