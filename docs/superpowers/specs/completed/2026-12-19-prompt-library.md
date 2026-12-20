@@ -2,8 +2,8 @@
 
 Assessment and design, 2026-12-19, Claude Code 2.1.352 on macOS, Desktop Code tab and terminal. Two plans build it:
 
-- [`docs/superpowers/plans/2026-12-19-prompts-plugin.md`](../plans/2026-12-19-prompts-plugin.md) in this repo: the plugin.
-- `docs/superpowers/plans/2026-12-19-prompts-bootstrap.md` in `jrmatherly/dotfiles`: the optional install, on for the owner's Mac.
+- [`docs/superpowers/plans/completed/2026-12-19-prompts-plugin.md`](../../plans/completed/2026-12-19-prompts-plugin.md) in this repo: the plugin.
+- `docs/superpowers/plans/completed/2026-12-19-prompts-bootstrap.md` in `jrmatherly/dotfiles`: the optional install, on for the owner's Mac.
 
 ## Goal
 
