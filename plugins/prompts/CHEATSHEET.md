@@ -10,7 +10,7 @@
 
 - `/p` opens the picker.
 - `/p <name> [text]` fills the prompt box with the prompt.
-- `/p send <name> [text]` sends the prompt as your own.
+- `/p send <name> [text]` sends the prompt as your own. One that starts with a slash command is filled instead: press Enter.
 - `/p save <name> [text]` saves the text, or your draft, as `<name>`.
 - `/p rm <name>` removes a scratchpad prompt.
 - `/p list` prints every prompt and its source.
@@ -25,11 +25,11 @@
 - `please ;;review` sends "please " and the text of `review`.
 - `;;` goes at the start, or after a space or a line break. Case does not matter.
 - An unknown name stays as typed, and a pop-up lists it. A slash command line is left alone.
-- A prompt that starts with a slash command, such as `/jstack:land`, belongs at the start of the box: fill it with `/p <name>`.
+- A prompt that starts with a slash command, such as `/jstack:land`, belongs at the start of the box: fill it with `/p <name>`, then press Enter.
 
 ## The picker
 
-- Type to filter. Enter fills the first row. **Fill** fills a row. **Send** sends it.
+- Type to filter. Enter fills the first row. **Fill** fills a row. **Send** sends it, or fills a slash-command prompt.
 - **Save draft** saves the prompt box, or your last draft, under the name next to it.
 - In the terminal, Esc closes the picker. In Desktop, close the tab with its ×.
 

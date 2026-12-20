@@ -649,6 +649,24 @@ test('/p send review submits with consent and returns at once', { options: LOCAL
   expect((await p($, 'send nope')).text).toBe('No prompt named nope.')
 })
 
+test('/p send and Send fill a prompt that starts with a slash command instead of sending it', { options: LOCAL }, async ($, on) => {
+  const w = world(on, { '/prompts/land.md': '/jstack:land $ARGUMENTS handoff' })
+  await start($)
+  await w.clock.settle()
+  expect(await p($, 'send land 38')).toEqual({
+    text: 'land starts with a slash command, which only runs from the prompt box, so it is there now. Press Enter to run it.',
+    isTextDisplayOnly: true,
+  })
+  expect(w.fills).toEqual([expect.objectContaining({ text: '/jstack:land 38 handoff', mode: 'replace' })])
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'send:library:/prompts/land.md' })
+  await w.clock.settle()
+  expect(w.fills).toHaveLength(2)
+  expect(w.submits()).toBe(0)
+  expect(w.toasts).toEqual(['land starts with a slash command, which only runs from the prompt box, so it is there now. Press Enter to run it.'])
+  await ui.unmount()
+})
+
 test('/p sync with only local_dir rereads it, and a miss rebuilds once', { options: LOCAL }, async ($, on) => {
   const files: Record<string, string> = { '/prompts/review.md': 'Old' }
   const w = world(on, files)
