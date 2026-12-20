@@ -36,7 +36,7 @@ Start a new session after the install.
 
 ## Configure
 
-Every option is optional. With none set, the plugin has only the scratchpad.
+Every option is optional. With none set, the plugin has only the scratchpad. With none of `repo`, `local_dir` and `snippetslab_folder` set, `/p sync` and `/p status` say how to add your prompts.
 
 | Option | Title | Default | Meaning |
 | --- | --- | --- | --- |
