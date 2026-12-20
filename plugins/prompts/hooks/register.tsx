@@ -253,7 +253,8 @@ const notFilled = (filled: Filled, name: string) =>
 
 // Shown as typed, for copying: the fence is longer than any backtick run in the text.
 const fenced = (text: string) => {
-  const fence = '`'.repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map(r => r.length + 1)))
+  const longest = (text.match(/`+/g) ?? []).reduce((n, r) => Math.max(n, r.length), 0) // no spread: huge run counts overflow the stack
+  const fence = '`'.repeat(Math.max(3, longest + 1))
   return `${fence}\n${text}\n${fence}`
 }
 
