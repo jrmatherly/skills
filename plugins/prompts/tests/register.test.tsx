@@ -491,7 +491,7 @@ test('/p help reads the cheat sheet from the plugin root, not the hook env', asy
   const w = world(on, { [CHEATSHEET]: '# prompts\n/p help' }, undefined, {})
   await start($)
   await w.clock.settle()
-  expect(await p($, 'help')).toEqual({ text: '# prompts\n/p help', isTextDisplayOnly: true })
+  expect(await p($, 'help')).toEqual({ text: 'cheat sheet\n\n/p help', isTextDisplayOnly: true })
 })
 
 test('/p help with no cheat sheet points to the README', async ($, on) => {
@@ -619,7 +619,7 @@ test('subcommands ignore case, and /p status flags a reserved alias', { options:
   const w = world(on, { '/prompts/review.md': '---\naliases: [send]\n---\nReview' })
   await start($)
   await w.clock.settle()
-  expect((await p($, 'LIST')).text).toBe('**library** (1)\n- `review`')
+  expect((await p($, 'LIST')).text).toBe('1 prompt\n\n**library** (1)\n- `review`')
   expect((await p($, 'Status')).text).toContain('send: a reserved name, so /p send cannot reach it; ;;send still works')
   expect(w.fills).toEqual([])
 })
@@ -631,7 +631,7 @@ test('/p list prints every entry, marking shadowed ones', { options: LOCAL }, as
   await p($, 'save x mine')
   const out = await p($, 'list')
   expect(out).toEqual({
-    text: '**scratch** (1)\n- `x`\n\n**library** (2)\n- `review`: Review the diff\n- `x` *(shadowed)*',
+    text: '2 prompts, 1 shadowed\n\n**scratch** (1)\n- `x`\n\n**library** (2)\n- `review`: Review the diff\n- `x` *(shadowed)*',
     isTextDisplayOnly: true,
   })
 })
@@ -745,7 +745,7 @@ test('/p with the pane not placed prints the list and closes the pane', { option
   await start($)
   await w.clock.settle()
   expect(await p($, '')).toEqual({
-    text: '**library** (3)\n- `notes`\n- `plan`: Plan a change\n- `review`: Review the diff',
+    text: '3 prompts\n\n**library** (3)\n- `notes`\n- `plan`: Plan a change\n- `review`: Review the diff',
     isTextDisplayOnly: true,
   })
   expect(w.closed).toEqual(['prompts'])

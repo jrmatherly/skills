@@ -170,7 +170,8 @@ async function save($: EngineInterface, cfg: Config, name: string, body: string,
 
 async function helpText($: EngineInterface): Promise<string> {
   try {
-    return await $.fs.read(`${$.plugin.root}/CHEATSHEET.md`)
+    // the row's `prompts:` label would join a leading `# ` line and break the heading
+    return (await $.fs.read(`${$.plugin.root}/CHEATSHEET.md`)).replace(/^# .*\n+/, 'cheat sheet\n\n')
   } catch {} // unreadable: the README has the same help
   return `The cheat sheet could not be read. See ${README}`
 }
@@ -179,7 +180,7 @@ const line = (x: PromptEntry, isShadowed: boolean) =>
   `${x.name} (${x.source})${x.description ? `: ${x.description}` : ''}${isShadowed ? ' (shadowed)' : ''}`
 const rows = () => [...index.entries.map(x => ({ x, isShadowed: false })), ...index.shadowed.map(x => ({ x, isShadowed: true }))]
 
-// The command row draws markdown: one bold heading per source, then a bullet per prompt.
+// The command row draws markdown after a `prompts:` label on the first line, so that line is a plain count; then one bold heading per source and a bullet per prompt.
 const SOURCES = ['scratch', 'library', 'snippetslab'] as const
 const bullet = (x: PromptEntry, isShadowed: boolean) =>
   `- \`${x.name}\`${x.description ? `: ${x.description}` : ''}${isShadowed ? ' *(shadowed)*' : ''}`
@@ -187,10 +188,12 @@ const bullet = (x: PromptEntry, isShadowed: boolean) =>
 function listText(): string {
   const all = rows()
   if (!all.length) return 'No prompts.'
-  return SOURCES.flatMap(source => {
+  const n = index.entries.length
+  const lead = `${n} prompt${n === 1 ? '' : 's'}${index.shadowed.length ? `, ${index.shadowed.length} shadowed` : ''}`
+  return [lead, ...SOURCES.flatMap(source => {
     const group = all.filter(r => r.x.source === source)
     return group.length ? [[`**${source}** (${group.length})`, ...group.map(r => bullet(r.x, r.isShadowed))].join('\n')] : []
-  }).join('\n\n')
+  })].join('\n\n')
 }
 
 const matching = (q: string) => {
