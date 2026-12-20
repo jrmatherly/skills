@@ -253,10 +253,11 @@ async function saveDraft($: EngineInterface, cfg: Config, name: string): Promise
 
 // The live engine sends a refusal cause; the test kit strips a faked one, so the reply is tested here.
 type Filled = Pick<PromptFilled, 'isFilled' | 'refusal'>
-const notFilled = (filled: Filled, name: string) =>
+// `;;name` expands inside a prompt that is sent as text, so a slash command it puts there never runs.
+const notFilled = (filled: Filled, name: string, expansion = '') =>
   filled.refusal === 'unanswered'
     ? 'The app did not confirm the fill.' // the text may have landed
-    : `Not filled${filled.refusal ? ` (${filled.refusal})` : ''}. Type ;;${name} in a plain prompt to send it.`
+    : `Not filled${filled.refusal ? ` (${filled.refusal})` : ''}. ${isCommand(expansion) ? 'Copy the text below into the prompt box and press Enter to run it.' : `Type ;;${name} in a plain prompt to send it.`}`
 
 // Shown as typed, for copying: the fence is longer than any backtick run in the text.
 const fenced = (text: string) => {
@@ -267,7 +268,8 @@ const fenced = (text: string) => {
 
 export function fillReply(filled: Filled, name: string, expansion: string): string {
   if (filled.isFilled) return `Filled ${name}.`
-  return filled.refusal === 'unanswered' ? notFilled(filled, name) : `${fenced(expansion)}\n\n${notFilled(filled, name)}`
+  // The notice leads: the row's `prompts:` label joins the first line, and a fence there breaks.
+  return filled.refusal === 'unanswered' ? notFilled(filled, name) : `${notFilled(filled, name, expansion)}\n\n${fenced(expansion)}`
 }
 
 export const register: Register = (on, options) => {

@@ -148,7 +148,7 @@ The replies to `/p` are shown to you and are not added to the conversation that 
 
 When `/p <name>` does not find the name, it reads every source again once before it answers `No prompt named <name>.` So a file that you added to `local_dir` a moment ago is found without a `/p sync`.
 
-When the app refuses the fill, `/p <name>` prints the expanded prompt and tells you to type `;;<name>` in a plain prompt instead. When the app doesn't answer a fill, `/p <name>` says so and prints nothing else.
+When the app refuses the fill, `/p <name>` says why and prints the expanded prompt. It tells you to type `;;<name>` in a plain prompt instead, or, for a prompt that starts with a slash command, to copy the printed text into the box, because a command `;;` puts inside a prompt is sent as text and never runs. When the app doesn't answer a fill, `/p <name>` says so and prints nothing else.
 
 ### `;;name` in a prompt
 

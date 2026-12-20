@@ -94,10 +94,11 @@ test('a refused fill prints the expansion and the hint, sends nothing, display-o
 
 test('fillReply names each cause, and an unanswered fill does not say Not filled', () => {
   const hint = 'Type ;;review in a plain prompt to send it.'
-  expect(fillReply({ isFilled: false, refusal: 'no_composer' }, 'review', 'Review x')).toBe(`\`\`\`\nReview x\n\`\`\`\n\nNot filled (no_composer). ${hint}`)
-  expect(fillReply({ isFilled: false, refusal: 'dialog' }, 'review', 'Review x')).toBe(`\`\`\`\nReview x\n\`\`\`\n\nNot filled (dialog). ${hint}`)
-  expect(fillReply({ isFilled: false }, 'review', 'Review x')).toBe(`\`\`\`\nReview x\n\`\`\`\n\nNot filled. ${hint}`)
-  expect(fillReply({ isFilled: false }, 'x', 'a ```b``` c')).toMatch(/^````\na ```b``` c\n````\n/)
+  expect(fillReply({ isFilled: false, refusal: 'no_composer' }, 'review', 'Review x')).toBe(`Not filled (no_composer). ${hint}\n\n\`\`\`\nReview x\n\`\`\``)
+  expect(fillReply({ isFilled: false, refusal: 'dialog' }, 'review', 'Review x')).toBe(`Not filled (dialog). ${hint}\n\n\`\`\`\nReview x\n\`\`\``)
+  expect(fillReply({ isFilled: false }, 'review', 'Review x')).toBe(`Not filled. ${hint}\n\n\`\`\`\nReview x\n\`\`\``)
+  expect(fillReply({ isFilled: false }, 'x', 'a ```b``` c')).toMatch(/\n\n````\na ```b``` c\n````$/)
+  expect(fillReply({ isFilled: false, refusal: 'no_composer' }, 'cr', '/superpowers:review x')).toBe('Not filled (no_composer). Copy the text below into the prompt box and press Enter to run it.\n\n```\n/superpowers:review x\n```')
   const unanswered = fillReply({ isFilled: false, refusal: 'unanswered' }, 'review', 'Review x')
   expect(unanswered).toBe('The app did not confirm the fill.')
   expect(unanswered).not.toContain('Not filled')
