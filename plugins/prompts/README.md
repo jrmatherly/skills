@@ -91,6 +91,8 @@ Values can be quoted. The plugin does not use a YAML parser, so other YAML forms
 
 **`$ARGUMENTS`** is replaced with the text that you type after the name in `/p <name> [text]`. The plugin replaces every `$ARGUMENTS` in the body. When the body has no `$ARGUMENTS`, the text is added after a blank line. `;;name` and the picker give no text, so `$ARGUMENTS` becomes empty there.
 
+**Prompts that start with a slash command.** A body can start with a command, such as `/jstack:land $ARGUMENTS`. Fill it with `/p <name>`, which puts the command at the start of the box. `;;name` puts the text where you typed it, inside a prompt you send.
+
 **Reserved names.** `send`, `save`, `rm`, `sync`, `status`, `list`, and `help` are `/p` subcommands. A prompt with one of those names cannot be reached with `/p <name>`. `;;name` and the picker still reach it, and `/p status` lists it.
 
 **What the plugin reads.** It reads every `.md` file under `local_dir` and under `folder` in the repository, with the extension in any case. It skips these:
