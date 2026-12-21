@@ -1,9 +1,9 @@
 diff --git a/hooks/meter.tsx b/hooks/meter.tsx
 new file mode 100644
-index 0000000..b5f7d27
+index 0000000..6c92914
 --- /dev/null
 +++ b/hooks/meter.tsx
-@@ -0,0 +1,344 @@
+@@ -0,0 +1,351 @@
 +import { atom, read, update } from 'claude-code'
 +import type { EngineInterface, On } from 'claude-code'
 +
@@ -75,7 +75,7 @@ index 0000000..b5f7d27
 +}
 +// shortcut: the file only; the hooks also take HINDSIGHT_DISABLED, HINDSIGHT_DAEMON_PROFILE, HINDSIGHT_EMBED_VERSION,
 +// HINDSIGHT_EMBED_PACKAGE_PATH and per-path or per-harness overrides, mirror them if the band and the hooks disagree
-+type MemoryConfig = { disabled?: boolean; daemonProfile?: string; embedVersion?: string; embedPackagePath?: string; apiPort?: number }
++type MemoryConfig = { disabled?: boolean; daemonProfile?: string; embedVersion?: string; embedPackagePath?: string; apiPort?: number; serverMode?: string; apiUrl?: string }
 +async function readMemory($: EngineInterface, config: string): Promise<MemoryConfig | null> {
 +  try {
 +    const c = JSON.parse(await $.fs.read(config)) as unknown
@@ -109,18 +109,19 @@ index 0000000..b5f7d27
 +}
 +
 +const DEFAULT_PORT = 9077
-+// Daemon liveness for the Memory button, cached: the band draws on every turn, and a
++const isRemote = (c: MemoryConfig) => c.serverMode === 'self-hosted'
++// Server liveness for the Memory button, cached: the band draws on every turn, and a
 +// /health request per draw would be one per keystroke. A down answer is kept 5 s so
 +// the label follows a daemon the button just started; one request at a time, and at
 +// most a second, since the draw also carries the engine's own row and a daemon that
 +// accepts but never answers must not hold both
-+let probed: { port: number; ok: boolean; at: number } | null = null
++let probed: { url: string; ok: boolean; at: number } | null = null
 +let inflight: Promise<boolean> | null = null
-+async function daemonUp($: EngineInterface, port: number): Promise<boolean> {
++async function serverUp($: EngineInterface, url: string): Promise<boolean> {
 +  const now = Date.now()
-+  if (probed && probed.port === port && now - probed.at < (probed.ok ? 30_000 : 5_000)) return probed.ok
-+  inflight ??= Promise.race([$.http.fetch(`http://127.0.0.1:${port}/health`).then(r => r.ok, () => false), $.clock.sleep(1000).then(() => false)]).then(ok => {
-+    probed = { port, ok, at: Date.now() }
++  if (probed && probed.url === url && now - probed.at < (probed.ok ? 30_000 : 5_000)) return probed.ok
++  inflight ??= Promise.race([$.http.fetch(url).then(r => r.ok, () => false), $.clock.sleep(1000).then(() => false)]).then(ok => {
++    probed = { url, ok, at: Date.now() }
 +    inflight = null
 +    return ok
 +  })
@@ -128,11 +129,12 @@ index 0000000..b5f7d27
 +}
 +type MemoryState = 'on' | 'off' | 'down' | 'n/a'
 +// n/a is a config the band can't parse, so it tells an unreadable file from Hindsight not being
-+// installed; down is the kill switch off but no daemon answering
++// installed; down is the kill switch off but no server answering
 +async function memoryState($: EngineInterface, c: MemoryConfig | null): Promise<MemoryState> {
 +  if (!c) return 'n/a'
 +  if (c.disabled) return 'off'
-+  return (await daemonUp($, c.apiPort ?? DEFAULT_PORT)) ? 'on' : 'down'
++  const base = isRemote(c) ? c.apiUrl : `http://127.0.0.1:${c.apiPort ?? DEFAULT_PORT}`
++  return base && (await serverUp($, `${base}/health`)) ? 'on' : 'down'
 +}
 +const MEMORY_TONE: Partial<Record<MemoryState, 'success' | 'warning'>> = { on: 'success', down: 'warning' }
 +// The embed's own readiness test, a 200 from /api/health, so another process on the port is not taken for the dashboard.
@@ -162,6 +164,11 @@ index 0000000..b5f7d27
 +    }
 +    if (c.disabled) {
 +      $.ui.toast('memory is off; `hindsight-memory on` first')
++      return
++    }
++    // `ui start` would bring up a local daemon on its own, older database
++    if (isRemote(c)) {
++      $.ui.toast('memory runs on the server and has no dashboard here')
 +      return
 +    }
 +    $.ui.toast('starting the memory dashboard…')
@@ -397,10 +404,10 @@ index 38860eb..bbbbc97 100644
  Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
 diff --git a/tests/meter-band.test.tsx b/tests/meter-band.test.tsx
 new file mode 100644
-index 0000000..0fdcce9
+index 0000000..cd08b4b
 --- /dev/null
 +++ b/tests/meter-band.test.tsx
-@@ -0,0 +1,474 @@
+@@ -0,0 +1,509 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf, SessionUsage } from 'claude-code'
@@ -698,6 +705,41 @@ index 0000000..0fdcce9
 +  await ui.press({ key: 'memory' })
 +  expect((await memoryButton(ui))?.text).toBe('Memory · on')
 +  expect(fetched.length).toBe(2)
++})
++const REMOTE = '{"serverMode":"self-hosted","apiUrl":"https://memory.example.com","apiToken":"secret","apiPort":9100}'
++test('a self-hosted server that answers shows on, and a press runs no process', async ($, on) => {
++  const { toasts, fetched } = world(on, { memory: REMOTE })
++  const argv: unknown[] = []
++  on('process.run', ($, e) => { argv.push(e.argv); return { value: PASS } })
++  await start($)
++  const ui = await mount($)
++  expect((await memoryButton(ui))?.text).toBe('Memory · on')
++  await ui.press({ key: 'memory' })
++  expect(argv).toEqual([])
++  expect(toasts).toEqual(['memory runs on the server and has no dashboard here'])
++  expect(fetched).toEqual(['https://memory.example.com/health'])
++})
++test('a self-hosted server that does not answer shows down, and a press still runs no process', async ($, on) => {
++  const { fetched } = world(on, { memory: REMOTE, daemonDown: true })
++  const argv: unknown[] = []
++  on('process.run', ($, e) => { argv.push(e.argv); return { value: PASS } })
++  await start($)
++  const ui = await mount($)
++  expect((await memoryButton(ui))?.text).toBe('Memory · down')
++  await ui.press({ key: 'memory' })
++  expect(argv).toEqual([])
++  expect(fetched.every(u => u === 'https://memory.example.com/health')).toBe(true)
++})
++test('switching the config to a self-hosted server probes it instead of reusing the local answer', async ($, on) => {
++  const { files, fetched, daemon } = world(on, { memory: MEMORY })
++  await start($)
++  const ui = await mount($)
++  expect((await memoryButton(ui))?.text).toBe('Memory · on')
++  await ui.unmount()
++  files['/home/u/.hindsight/coding-agent.json'] = REMOTE
++  daemon.down = true
++  expect((await memoryButton(await mount($)))?.text).toBe('Memory · down')
++  expect(fetched).toEqual(['http://127.0.0.1:9077/health', 'https://memory.example.com/health'])
 +})
 +test('a probe that never answers still draws the band, as down', async ($, on) => {
 +  world(on, { memory: MEMORY, daemonHangs: true })

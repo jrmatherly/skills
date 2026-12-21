@@ -296,6 +296,41 @@ test('Memory says down when the daemon does not answer, on the configured port, 
   expect((await memoryButton(ui))?.text).toBe('Memory · on')
   expect(fetched.length).toBe(2)
 })
+const REMOTE = '{"serverMode":"self-hosted","apiUrl":"https://memory.example.com","apiToken":"secret","apiPort":9100}'
+test('a self-hosted server that answers shows on, and a press runs no process', async ($, on) => {
+  const { toasts, fetched } = world(on, { memory: REMOTE })
+  const argv: unknown[] = []
+  on('process.run', ($, e) => { argv.push(e.argv); return { value: PASS } })
+  await start($)
+  const ui = await mount($)
+  expect((await memoryButton(ui))?.text).toBe('Memory · on')
+  await ui.press({ key: 'memory' })
+  expect(argv).toEqual([])
+  expect(toasts).toEqual(['memory runs on the server and has no dashboard here'])
+  expect(fetched).toEqual(['https://memory.example.com/health'])
+})
+test('a self-hosted server that does not answer shows down, and a press still runs no process', async ($, on) => {
+  const { fetched } = world(on, { memory: REMOTE, daemonDown: true })
+  const argv: unknown[] = []
+  on('process.run', ($, e) => { argv.push(e.argv); return { value: PASS } })
+  await start($)
+  const ui = await mount($)
+  expect((await memoryButton(ui))?.text).toBe('Memory · down')
+  await ui.press({ key: 'memory' })
+  expect(argv).toEqual([])
+  expect(fetched.every(u => u === 'https://memory.example.com/health')).toBe(true)
+})
+test('switching the config to a self-hosted server probes it instead of reusing the local answer', async ($, on) => {
+  const { files, fetched, daemon } = world(on, { memory: MEMORY })
+  await start($)
+  const ui = await mount($)
+  expect((await memoryButton(ui))?.text).toBe('Memory · on')
+  await ui.unmount()
+  files['/home/u/.hindsight/coding-agent.json'] = REMOTE
+  daemon.down = true
+  expect((await memoryButton(await mount($)))?.text).toBe('Memory · down')
+  expect(fetched).toEqual(['http://127.0.0.1:9077/health', 'https://memory.example.com/health'])
+})
 test('a probe that never answers still draws the band, as down', async ($, on) => {
   world(on, { memory: MEMORY, daemonHangs: true })
   await start($)
