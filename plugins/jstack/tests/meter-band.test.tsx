@@ -41,10 +41,10 @@ function world(on: On, w: World = {}) {
   on('agent.spawn', () => ({ ...(spawned.shift() ?? { model: 'opus' }) }))
   on('turn.complete', () => ({ text: '' }))
   on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } })
-  const daemon = { down: w.daemonDown ?? false }
+  const daemon: { down: boolean; whileLocal?: () => Promise<void> } = { down: w.daemonDown ?? false }
   let refusals = w.dashboardRefusals ?? 0
-  on('http.fetch', ($, e) => { fetched.push(e.url); if (e.url.endsWith('/api/health')) { if (w.dashboardHangs) return new Promise<never>(() => {}); if (refusals-- > 0) return { deny: 'refused' } as never; if (w.dashboardOther) return { value: { status: 404, ok: false, headers: {}, text: '' } } } if (w.daemonHangs) return new Promise<never>(() => {}); return daemon.down ? ({ deny: 'refused' } as never) : { value: { status: 200, ok: true, headers: {}, text: '{}' } } })
-  on('clock.sleep', () => ({ value: undefined }))
+  on('http.fetch', async ($, e) => { fetched.push(e.url); if (e.url.startsWith('http://127.0.0.1')) await daemon.whileLocal?.(); if (e.url.endsWith('/api/health')) { if (w.dashboardHangs) return new Promise<never>(() => {}); if (refusals-- > 0) return { deny: 'refused' } as never; if (w.dashboardOther) return { value: { status: 404, ok: false, headers: {}, text: '' } } } if (w.daemonHangs) return new Promise<never>(() => {}); return daemon.down ? ({ deny: 'refused' } as never) : { value: { status: 200, ok: true, headers: {}, text: '{}' } } })
+  on('clock.sleep', () => (daemon.whileLocal ? new Promise<never>(() => {}) : { value: undefined }))
   on('ui.render', () => ({ type: 'Text', props: {}, children: ['below'] }))
   return { ran, toasts, saved, files, fetched, daemon }
 }
@@ -329,6 +329,16 @@ test('switching the config to a self-hosted server probes it instead of reusing 
   files['/home/u/.hindsight/coding-agent.json'] = REMOTE
   daemon.down = true
   expect((await memoryButton(await mount($)))?.text).toBe('Memory · down')
+  expect(fetched).toEqual(['http://127.0.0.1:9077/health', 'https://memory.example.com/health'])
+})
+test('a switch to a self-hosted server while the local probe is pending still probes the server', async ($, on) => {
+  const { files, fetched, daemon } = world(on, { memory: MEMORY })
+  await start($)
+  daemon.whileLocal = async () => {
+    files['/home/u/.hindsight/coding-agent.json'] = REMOTE
+    await mount($)
+  }
+  await mount($)
   expect(fetched).toEqual(['http://127.0.0.1:9077/health', 'https://memory.example.com/health'])
 })
 test('a probe that never answers still draws the band, as down', async ($, on) => {

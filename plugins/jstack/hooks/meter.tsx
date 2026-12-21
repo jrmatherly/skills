@@ -68,7 +68,7 @@ async function hasCheckScript($: EngineInterface): Promise<boolean> {
   }
 }
 // shortcut: the file only; the hooks also take HINDSIGHT_DISABLED, HINDSIGHT_DAEMON_PROFILE, HINDSIGHT_EMBED_VERSION,
-// HINDSIGHT_EMBED_PACKAGE_PATH and per-path or per-harness overrides, mirror them if the band and the hooks disagree
+// HINDSIGHT_EMBED_PACKAGE_PATH, HINDSIGHT_SERVER_MODE, HINDSIGHT_API_URL and per-path or per-harness overrides, mirror them if the band and the hooks disagree
 type MemoryConfig = { disabled?: boolean; daemonProfile?: string; embedVersion?: string; embedPackagePath?: string; apiPort?: number; serverMode?: string; apiUrl?: string }
 async function readMemory($: EngineInterface, config: string): Promise<MemoryConfig | null> {
   try {
@@ -106,20 +106,27 @@ const DEFAULT_PORT = 9077
 const isRemote = (c: MemoryConfig) => c.serverMode === 'self-hosted'
 // Server liveness for the Memory button, cached: the band draws on every turn, and a
 // /health request per draw would be one per keystroke. A down answer is kept 5 s so
-// the label follows a daemon the button just started; one request at a time, and at
+// the label follows a daemon the button just started; one request at a time per URL, and at
 // most a second, since the draw also carries the engine's own row and a daemon that
 // accepts but never answers must not hold both
 let probed: { url: string; ok: boolean; at: number } | null = null
-let inflight: Promise<boolean> | null = null
+type Probe = { url: string; answer: Promise<boolean> }
+let inflight: Probe | null = null
 async function serverUp($: EngineInterface, url: string): Promise<boolean> {
   const now = Date.now()
   if (probed && probed.url === url && now - probed.at < (probed.ok ? 30_000 : 5_000)) return probed.ok
-  inflight ??= Promise.race([$.http.fetch(url).then(r => r.ok, () => false), $.clock.sleep(1000).then(() => false)]).then(ok => {
-    probed = { url, ok, at: Date.now() }
-    inflight = null
+  if (inflight?.url === url) return inflight.answer
+  const answer = Promise.race([$.http.fetch(url).then(r => r.ok, () => false), $.clock.sleep(1000).then(() => false)]).then(ok => {
+    // A probe the config has since moved away from must not replace the newer one
+    if (inflight === mine) {
+      probed = { url, ok, at: Date.now() }
+      inflight = null
+    }
     return ok
   })
-  return inflight
+  const mine: Probe = { url, answer }
+  inflight = mine
+  return answer
 }
 type MemoryState = 'on' | 'off' | 'down' | 'n/a'
 // n/a is a config the band can't parse, so it tells an unreadable file from Hindsight not being

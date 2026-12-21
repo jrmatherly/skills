@@ -1,9 +1,9 @@
 diff --git a/hooks/meter.tsx b/hooks/meter.tsx
 new file mode 100644
-index 0000000..6c92914
+index 0000000..3da4b54
 --- /dev/null
 +++ b/hooks/meter.tsx
-@@ -0,0 +1,351 @@
+@@ -0,0 +1,358 @@
 +import { atom, read, update } from 'claude-code'
 +import type { EngineInterface, On } from 'claude-code'
 +
@@ -74,7 +74,7 @@ index 0000000..6c92914
 +  }
 +}
 +// shortcut: the file only; the hooks also take HINDSIGHT_DISABLED, HINDSIGHT_DAEMON_PROFILE, HINDSIGHT_EMBED_VERSION,
-+// HINDSIGHT_EMBED_PACKAGE_PATH and per-path or per-harness overrides, mirror them if the band and the hooks disagree
++// HINDSIGHT_EMBED_PACKAGE_PATH, HINDSIGHT_SERVER_MODE, HINDSIGHT_API_URL and per-path or per-harness overrides, mirror them if the band and the hooks disagree
 +type MemoryConfig = { disabled?: boolean; daemonProfile?: string; embedVersion?: string; embedPackagePath?: string; apiPort?: number; serverMode?: string; apiUrl?: string }
 +async function readMemory($: EngineInterface, config: string): Promise<MemoryConfig | null> {
 +  try {
@@ -112,20 +112,27 @@ index 0000000..6c92914
 +const isRemote = (c: MemoryConfig) => c.serverMode === 'self-hosted'
 +// Server liveness for the Memory button, cached: the band draws on every turn, and a
 +// /health request per draw would be one per keystroke. A down answer is kept 5 s so
-+// the label follows a daemon the button just started; one request at a time, and at
++// the label follows a daemon the button just started; one request at a time per URL, and at
 +// most a second, since the draw also carries the engine's own row and a daemon that
 +// accepts but never answers must not hold both
 +let probed: { url: string; ok: boolean; at: number } | null = null
-+let inflight: Promise<boolean> | null = null
++type Probe = { url: string; answer: Promise<boolean> }
++let inflight: Probe | null = null
 +async function serverUp($: EngineInterface, url: string): Promise<boolean> {
 +  const now = Date.now()
 +  if (probed && probed.url === url && now - probed.at < (probed.ok ? 30_000 : 5_000)) return probed.ok
-+  inflight ??= Promise.race([$.http.fetch(url).then(r => r.ok, () => false), $.clock.sleep(1000).then(() => false)]).then(ok => {
-+    probed = { url, ok, at: Date.now() }
-+    inflight = null
++  if (inflight?.url === url) return inflight.answer
++  const answer = Promise.race([$.http.fetch(url).then(r => r.ok, () => false), $.clock.sleep(1000).then(() => false)]).then(ok => {
++    // A probe the config has since moved away from must not replace the newer one
++    if (inflight === mine) {
++      probed = { url, ok, at: Date.now() }
++      inflight = null
++    }
 +    return ok
 +  })
-+  return inflight
++  const mine: Probe = { url, answer }
++  inflight = mine
++  return answer
 +}
 +type MemoryState = 'on' | 'off' | 'down' | 'n/a'
 +// n/a is a config the band can't parse, so it tells an unreadable file from Hindsight not being
@@ -404,10 +411,10 @@ index 38860eb..bbbbc97 100644
  Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
 diff --git a/tests/meter-band.test.tsx b/tests/meter-band.test.tsx
 new file mode 100644
-index 0000000..cd08b4b
+index 0000000..9044d25
 --- /dev/null
 +++ b/tests/meter-band.test.tsx
-@@ -0,0 +1,509 @@
+@@ -0,0 +1,519 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf, SessionUsage } from 'claude-code'
@@ -451,10 +458,10 @@ index 0000000..cd08b4b
 +  on('agent.spawn', () => ({ ...(spawned.shift() ?? { model: 'opus' }) }))
 +  on('turn.complete', () => ({ text: '' }))
 +  on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } })
-+  const daemon = { down: w.daemonDown ?? false }
++  const daemon: { down: boolean; whileLocal?: () => Promise<void> } = { down: w.daemonDown ?? false }
 +  let refusals = w.dashboardRefusals ?? 0
-+  on('http.fetch', ($, e) => { fetched.push(e.url); if (e.url.endsWith('/api/health')) { if (w.dashboardHangs) return new Promise<never>(() => {}); if (refusals-- > 0) return { deny: 'refused' } as never; if (w.dashboardOther) return { value: { status: 404, ok: false, headers: {}, text: '' } } } if (w.daemonHangs) return new Promise<never>(() => {}); return daemon.down ? ({ deny: 'refused' } as never) : { value: { status: 200, ok: true, headers: {}, text: '{}' } } })
-+  on('clock.sleep', () => ({ value: undefined }))
++  on('http.fetch', async ($, e) => { fetched.push(e.url); if (e.url.startsWith('http://127.0.0.1')) await daemon.whileLocal?.(); if (e.url.endsWith('/api/health')) { if (w.dashboardHangs) return new Promise<never>(() => {}); if (refusals-- > 0) return { deny: 'refused' } as never; if (w.dashboardOther) return { value: { status: 404, ok: false, headers: {}, text: '' } } } if (w.daemonHangs) return new Promise<never>(() => {}); return daemon.down ? ({ deny: 'refused' } as never) : { value: { status: 200, ok: true, headers: {}, text: '{}' } } })
++  on('clock.sleep', () => (daemon.whileLocal ? new Promise<never>(() => {}) : { value: undefined }))
 +  on('ui.render', () => ({ type: 'Text', props: {}, children: ['below'] }))
 +  return { ran, toasts, saved, files, fetched, daemon }
 +}
@@ -739,6 +746,16 @@ index 0000000..cd08b4b
 +  files['/home/u/.hindsight/coding-agent.json'] = REMOTE
 +  daemon.down = true
 +  expect((await memoryButton(await mount($)))?.text).toBe('Memory · down')
++  expect(fetched).toEqual(['http://127.0.0.1:9077/health', 'https://memory.example.com/health'])
++})
++test('a switch to a self-hosted server while the local probe is pending still probes the server', async ($, on) => {
++  const { files, fetched, daemon } = world(on, { memory: MEMORY })
++  await start($)
++  daemon.whileLocal = async () => {
++    files['/home/u/.hindsight/coding-agent.json'] = REMOTE
++    await mount($)
++  }
++  await mount($)
 +  expect(fetched).toEqual(['http://127.0.0.1:9077/health', 'https://memory.example.com/health'])
 +})
 +test('a probe that never answers still draws the band, as down', async ($, on) => {
