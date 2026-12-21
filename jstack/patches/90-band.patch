@@ -1,9 +1,9 @@
 diff --git a/hooks/meter.tsx b/hooks/meter.tsx
 new file mode 100644
-index 0000000..3da4b54
+index 0000000..7e0b275
 --- /dev/null
 +++ b/hooks/meter.tsx
-@@ -0,0 +1,358 @@
+@@ -0,0 +1,359 @@
 +import { atom, read, update } from 'claude-code'
 +import type { EngineInterface, On } from 'claude-code'
 +
@@ -136,11 +136,12 @@ index 0000000..3da4b54
 +}
 +type MemoryState = 'on' | 'off' | 'down' | 'n/a'
 +// n/a is a config the band can't parse, so it tells an unreadable file from Hindsight not being
-+// installed; down is the kill switch off but no server answering
++// installed; down is the kill switch off but no 2xx from /health in time
 +async function memoryState($: EngineInterface, c: MemoryConfig | null): Promise<MemoryState> {
 +  if (!c) return 'n/a'
 +  if (c.disabled) return 'off'
-+  const base = isRemote(c) ? c.apiUrl : `http://127.0.0.1:${c.apiPort ?? DEFAULT_PORT}`
++  // The hooks drop a trailing slash too; kept, it would ask for //health
++  const base = isRemote(c) ? String(c.apiUrl ?? '').replace(/\/$/, '') : `http://127.0.0.1:${c.apiPort ?? DEFAULT_PORT}`
 +  return base && (await serverUp($, `${base}/health`)) ? 'on' : 'down'
 +}
 +const MEMORY_TONE: Partial<Record<MemoryState, 'success' | 'warning'>> = { on: 'success', down: 'warning' }
@@ -175,7 +176,7 @@ index 0000000..3da4b54
 +    }
 +    // `ui start` would bring up a local daemon on its own, older database
 +    if (isRemote(c)) {
-+      $.ui.toast('memory runs on the server and has no dashboard here')
++      $.ui.toast('memory is set to a self-hosted server; the band cannot start it or open its dashboard')
 +      return
 +    }
 +    $.ui.toast('starting the memory dashboard…')
@@ -411,10 +412,10 @@ index 38860eb..bbbbc97 100644
  Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
 diff --git a/tests/meter-band.test.tsx b/tests/meter-band.test.tsx
 new file mode 100644
-index 0000000..9044d25
+index 0000000..b790efa
 --- /dev/null
 +++ b/tests/meter-band.test.tsx
-@@ -0,0 +1,519 @@
+@@ -0,0 +1,527 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf, SessionUsage } from 'claude-code'
@@ -723,7 +724,13 @@ index 0000000..9044d25
 +  expect((await memoryButton(ui))?.text).toBe('Memory · on')
 +  await ui.press({ key: 'memory' })
 +  expect(argv).toEqual([])
-+  expect(toasts).toEqual(['memory runs on the server and has no dashboard here'])
++  expect(toasts).toEqual(['memory is set to a self-hosted server; the band cannot start it or open its dashboard'])
++  expect(fetched).toEqual(['https://memory.example.com/health'])
++})
++test('a trailing slash in apiUrl still reaches the server\'s /health', async ($, on) => {
++  const { fetched } = world(on, { memory: REMOTE.replace('example.com', 'example.com/') })
++  await start($)
++  expect((await memoryButton(await mount($)))?.text).toBe('Memory · on')
 +  expect(fetched).toEqual(['https://memory.example.com/health'])
 +})
 +test('a self-hosted server that does not answer shows down, and a press still runs no process', async ($, on) => {
@@ -756,6 +763,8 @@ index 0000000..9044d25
 +    await mount($)
 +  }
 +  await mount($)
++  // The late local answer must not have replaced the server's
++  expect((await memoryButton(await mount($)))?.text).toBe('Memory · on')
 +  expect(fetched).toEqual(['http://127.0.0.1:9077/health', 'https://memory.example.com/health'])
 +})
 +test('a probe that never answers still draws the band, as down', async ($, on) => {

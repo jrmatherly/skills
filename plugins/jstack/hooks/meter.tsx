@@ -130,11 +130,12 @@ async function serverUp($: EngineInterface, url: string): Promise<boolean> {
 }
 type MemoryState = 'on' | 'off' | 'down' | 'n/a'
 // n/a is a config the band can't parse, so it tells an unreadable file from Hindsight not being
-// installed; down is the kill switch off but no server answering
+// installed; down is the kill switch off but no 2xx from /health in time
 async function memoryState($: EngineInterface, c: MemoryConfig | null): Promise<MemoryState> {
   if (!c) return 'n/a'
   if (c.disabled) return 'off'
-  const base = isRemote(c) ? c.apiUrl : `http://127.0.0.1:${c.apiPort ?? DEFAULT_PORT}`
+  // The hooks drop a trailing slash too; kept, it would ask for //health
+  const base = isRemote(c) ? String(c.apiUrl ?? '').replace(/\/$/, '') : `http://127.0.0.1:${c.apiPort ?? DEFAULT_PORT}`
   return base && (await serverUp($, `${base}/health`)) ? 'on' : 'down'
 }
 const MEMORY_TONE: Partial<Record<MemoryState, 'success' | 'warning'>> = { on: 'success', down: 'warning' }
@@ -169,7 +170,7 @@ async function openMemory($: EngineInterface, config: string): Promise<void> {
     }
     // `ui start` would bring up a local daemon on its own, older database
     if (isRemote(c)) {
-      $.ui.toast('memory runs on the server and has no dashboard here')
+      $.ui.toast('memory is set to a self-hosted server; the band cannot start it or open its dashboard')
       return
     }
     $.ui.toast('starting the memory dashboard…')

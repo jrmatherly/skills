@@ -306,7 +306,13 @@ test('a self-hosted server that answers shows on, and a press runs no process', 
   expect((await memoryButton(ui))?.text).toBe('Memory · on')
   await ui.press({ key: 'memory' })
   expect(argv).toEqual([])
-  expect(toasts).toEqual(['memory runs on the server and has no dashboard here'])
+  expect(toasts).toEqual(['memory is set to a self-hosted server; the band cannot start it or open its dashboard'])
+  expect(fetched).toEqual(['https://memory.example.com/health'])
+})
+test('a trailing slash in apiUrl still reaches the server\'s /health', async ($, on) => {
+  const { fetched } = world(on, { memory: REMOTE.replace('example.com', 'example.com/') })
+  await start($)
+  expect((await memoryButton(await mount($)))?.text).toBe('Memory · on')
   expect(fetched).toEqual(['https://memory.example.com/health'])
 })
 test('a self-hosted server that does not answer shows down, and a press still runs no process', async ($, on) => {
@@ -339,6 +345,8 @@ test('a switch to a self-hosted server while the local probe is pending still pr
     await mount($)
   }
   await mount($)
+  // The late local answer must not have replaced the server's
+  expect((await memoryButton(await mount($)))?.text).toBe('Memory · on')
   expect(fetched).toEqual(['http://127.0.0.1:9077/health', 'https://memory.example.com/health'])
 })
 test('a probe that never answers still draws the band, as down', async ($, on) => {
