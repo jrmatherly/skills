@@ -68,8 +68,8 @@ async function hasCheckScript($: EngineInterface): Promise<boolean> {
   }
 }
 // shortcut: the file only; the hooks also take HINDSIGHT_DISABLED, HINDSIGHT_DAEMON_PROFILE, HINDSIGHT_EMBED_VERSION,
-// HINDSIGHT_EMBED_PACKAGE_PATH and per-path or per-harness overrides, mirror them if the band and the hooks disagree
-type MemoryConfig = { disabled?: boolean; daemonProfile?: string; embedVersion?: string; embedPackagePath?: string; apiPort?: number }
+// HINDSIGHT_EMBED_PACKAGE_PATH, HINDSIGHT_SERVER_MODE, HINDSIGHT_API_URL and per-path or per-harness overrides, mirror them if the band and the hooks disagree
+type MemoryConfig = { disabled?: boolean; daemonProfile?: string; embedVersion?: string; embedPackagePath?: string; apiPort?: number; serverMode?: string; apiUrl?: string }
 async function readMemory($: EngineInterface, config: string): Promise<MemoryConfig | null> {
   try {
     const c = JSON.parse(await $.fs.read(config)) as unknown
@@ -103,30 +103,40 @@ async function openTarget($: EngineInterface, target: string, what: string): Pro
 }
 
 const DEFAULT_PORT = 9077
-// Daemon liveness for the Memory button, cached: the band draws on every turn, and a
+const isRemote = (c: MemoryConfig) => c.serverMode === 'self-hosted'
+// Server liveness for the Memory button, cached: the band draws on every turn, and a
 // /health request per draw would be one per keystroke. A down answer is kept 5 s so
-// the label follows a daemon the button just started; one request at a time, and at
+// the label follows a daemon the button just started; one request at a time per URL, and at
 // most a second, since the draw also carries the engine's own row and a daemon that
 // accepts but never answers must not hold both
-let probed: { port: number; ok: boolean; at: number } | null = null
-let inflight: Promise<boolean> | null = null
-async function daemonUp($: EngineInterface, port: number): Promise<boolean> {
+let probed: { url: string; ok: boolean; at: number } | null = null
+type Probe = { url: string; answer: Promise<boolean> }
+let inflight: Probe | null = null
+async function serverUp($: EngineInterface, url: string): Promise<boolean> {
   const now = Date.now()
-  if (probed && probed.port === port && now - probed.at < (probed.ok ? 30_000 : 5_000)) return probed.ok
-  inflight ??= Promise.race([$.http.fetch(`http://127.0.0.1:${port}/health`).then(r => r.ok, () => false), $.clock.sleep(1000).then(() => false)]).then(ok => {
-    probed = { port, ok, at: Date.now() }
-    inflight = null
+  if (probed && probed.url === url && now - probed.at < (probed.ok ? 30_000 : 5_000)) return probed.ok
+  if (inflight?.url === url) return inflight.answer
+  const answer = Promise.race([$.http.fetch(url).then(r => r.ok, () => false), $.clock.sleep(1000).then(() => false)]).then(ok => {
+    // A probe the config has since moved away from must not replace the newer one
+    if (inflight === mine) {
+      probed = { url, ok, at: Date.now() }
+      inflight = null
+    }
     return ok
   })
-  return inflight
+  const mine: Probe = { url, answer }
+  inflight = mine
+  return answer
 }
 type MemoryState = 'on' | 'off' | 'down' | 'n/a'
 // n/a is a config the band can't parse, so it tells an unreadable file from Hindsight not being
-// installed; down is the kill switch off but no daemon answering
+// installed; down is the kill switch off but no 2xx from /health in time
 async function memoryState($: EngineInterface, c: MemoryConfig | null): Promise<MemoryState> {
   if (!c) return 'n/a'
   if (c.disabled) return 'off'
-  return (await daemonUp($, c.apiPort ?? DEFAULT_PORT)) ? 'on' : 'down'
+  // The hooks drop a trailing slash too; kept, it would ask for //health
+  const base = isRemote(c) ? String(c.apiUrl ?? '').replace(/\/$/, '') : `http://127.0.0.1:${c.apiPort ?? DEFAULT_PORT}`
+  return base && (await serverUp($, `${base}/health`)) ? 'on' : 'down'
 }
 const MEMORY_TONE: Partial<Record<MemoryState, 'success' | 'warning'>> = { on: 'success', down: 'warning' }
 // The embed's own readiness test, a 200 from /api/health, so another process on the port is not taken for the dashboard.
@@ -156,6 +166,11 @@ async function openMemory($: EngineInterface, config: string): Promise<void> {
     }
     if (c.disabled) {
       $.ui.toast('memory is off; `hindsight-memory on` first')
+      return
+    }
+    // `ui start` would bring up a local daemon on its own, older database
+    if (isRemote(c)) {
+      $.ui.toast('memory is set to a self-hosted server; the band cannot start it or open its dashboard')
       return
     }
     $.ui.toast('starting the memory dashboard…')

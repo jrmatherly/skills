@@ -41,10 +41,10 @@ function world(on: On, w: World = {}) {
   on('agent.spawn', () => ({ ...(spawned.shift() ?? { model: 'opus' }) }))
   on('turn.complete', () => ({ text: '' }))
   on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } })
-  const daemon = { down: w.daemonDown ?? false }
+  const daemon: { down: boolean; whileLocal?: () => Promise<void> } = { down: w.daemonDown ?? false }
   let refusals = w.dashboardRefusals ?? 0
-  on('http.fetch', ($, e) => { fetched.push(e.url); if (e.url.endsWith('/api/health')) { if (w.dashboardHangs) return new Promise<never>(() => {}); if (refusals-- > 0) return { deny: 'refused' } as never; if (w.dashboardOther) return { value: { status: 404, ok: false, headers: {}, text: '' } } } if (w.daemonHangs) return new Promise<never>(() => {}); return daemon.down ? ({ deny: 'refused' } as never) : { value: { status: 200, ok: true, headers: {}, text: '{}' } } })
-  on('clock.sleep', () => ({ value: undefined }))
+  on('http.fetch', async ($, e) => { fetched.push(e.url); if (e.url.startsWith('http://127.0.0.1')) await daemon.whileLocal?.(); if (e.url.endsWith('/api/health')) { if (w.dashboardHangs) return new Promise<never>(() => {}); if (refusals-- > 0) return { deny: 'refused' } as never; if (w.dashboardOther) return { value: { status: 404, ok: false, headers: {}, text: '' } } } if (w.daemonHangs) return new Promise<never>(() => {}); return daemon.down ? ({ deny: 'refused' } as never) : { value: { status: 200, ok: true, headers: {}, text: '{}' } } })
+  on('clock.sleep', () => (daemon.whileLocal ? new Promise<never>(() => {}) : { value: undefined }))
   on('ui.render', () => ({ type: 'Text', props: {}, children: ['below'] }))
   return { ran, toasts, saved, files, fetched, daemon }
 }
@@ -295,6 +295,59 @@ test('Memory says down when the daemon does not answer, on the configured port, 
   await ui.press({ key: 'memory' })
   expect((await memoryButton(ui))?.text).toBe('Memory · on')
   expect(fetched.length).toBe(2)
+})
+const REMOTE = '{"serverMode":"self-hosted","apiUrl":"https://memory.example.com","apiToken":"secret","apiPort":9100}'
+test('a self-hosted server that answers shows on, and a press runs no process', async ($, on) => {
+  const { toasts, fetched } = world(on, { memory: REMOTE })
+  const argv: unknown[] = []
+  on('process.run', ($, e) => { argv.push(e.argv); return { value: PASS } })
+  await start($)
+  const ui = await mount($)
+  expect((await memoryButton(ui))?.text).toBe('Memory · on')
+  await ui.press({ key: 'memory' })
+  expect(argv).toEqual([])
+  expect(toasts).toEqual(['memory is set to a self-hosted server; the band cannot start it or open its dashboard'])
+  expect(fetched).toEqual(['https://memory.example.com/health'])
+})
+test('a trailing slash in apiUrl still reaches the server\'s /health', async ($, on) => {
+  const { fetched } = world(on, { memory: REMOTE.replace('example.com', 'example.com/') })
+  await start($)
+  expect((await memoryButton(await mount($)))?.text).toBe('Memory · on')
+  expect(fetched).toEqual(['https://memory.example.com/health'])
+})
+test('a self-hosted server that does not answer shows down, and a press still runs no process', async ($, on) => {
+  const { fetched } = world(on, { memory: REMOTE, daemonDown: true })
+  const argv: unknown[] = []
+  on('process.run', ($, e) => { argv.push(e.argv); return { value: PASS } })
+  await start($)
+  const ui = await mount($)
+  expect((await memoryButton(ui))?.text).toBe('Memory · down')
+  await ui.press({ key: 'memory' })
+  expect(argv).toEqual([])
+  expect(fetched.every(u => u === 'https://memory.example.com/health')).toBe(true)
+})
+test('switching the config to a self-hosted server probes it instead of reusing the local answer', async ($, on) => {
+  const { files, fetched, daemon } = world(on, { memory: MEMORY })
+  await start($)
+  const ui = await mount($)
+  expect((await memoryButton(ui))?.text).toBe('Memory · on')
+  await ui.unmount()
+  files['/home/u/.hindsight/coding-agent.json'] = REMOTE
+  daemon.down = true
+  expect((await memoryButton(await mount($)))?.text).toBe('Memory · down')
+  expect(fetched).toEqual(['http://127.0.0.1:9077/health', 'https://memory.example.com/health'])
+})
+test('a switch to a self-hosted server while the local probe is pending still probes the server', async ($, on) => {
+  const { files, fetched, daemon } = world(on, { memory: MEMORY })
+  await start($)
+  daemon.whileLocal = async () => {
+    files['/home/u/.hindsight/coding-agent.json'] = REMOTE
+    await mount($)
+  }
+  await mount($)
+  // The late local answer must not have replaced the server's
+  expect((await memoryButton(await mount($)))?.text).toBe('Memory · on')
+  expect(fetched).toEqual(['http://127.0.0.1:9077/health', 'https://memory.example.com/health'])
 })
 test('a probe that never answers still draws the band, as down', async ($, on) => {
   world(on, { memory: MEMORY, daemonHangs: true })
