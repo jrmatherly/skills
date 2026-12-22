@@ -16,8 +16,10 @@ const NOT_TEXT = 'The file is not plain UTF-8 text, so it can only be changed ou
 
 // Rejects with the step's name, not its argv, which can hold the URL's credentials.
 async function git($: Git, dir: string, args: string[], timeoutMs = 60_000): Promise<string> {
+  // A link in the repository is checked out as a plain file, so no folder in a save's worktree can lead a write outside it.
+  const noLinks = args[0] === 'worktree' ? ['-c', 'core.symlinks=false'] : []
   // Literal, so a file named `a[b].md` is that file and not a pattern.
-  const r = await $.process.run(['git', '-C', dir, ...args], { env: { ...GIT_ENV, GIT_LITERAL_PATHSPECS: '1' }, timeoutMs })
+  const r = await $.process.run(['git', '-C', dir, ...noLinks, ...args], { env: { ...GIT_ENV, GIT_LITERAL_PATHSPECS: '1' }, timeoutMs })
   if (r.exitCode !== 0) throw new Error(`git ${args[0]} failed (${r.exitCode}): ${r.stderr.trim()}`)
   return r.stdout
 }

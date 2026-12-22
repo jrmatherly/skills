@@ -47,13 +47,13 @@ test('fetches, compares, commits only that path in its own worktree and pushes t
     'git -C /data/library rev-parse FETCH_HEAD',
     'git -C /data/library rev-parse --verify --quiet tip1:p/a.md',
     'git -C /data/library cat-file blob blob1',
-    'git -C /data/library worktree prune',
-    'git -C /data/library worktree add --detach /data/save-X tip1',
+    'git -C /data/library -c core.symlinks=false worktree prune',
+    'git -C /data/library -c core.symlinks=false worktree add --detach /data/save-X tip1',
     'git -C /data/save-X add -A -- p/a.md',
     'git -C /data/save-X commit -m Update a -- p/a.md',
     'git -C /data/save-X rev-parse HEAD',
     `git -C /data/save-X push -- ${repo} mine1:refs/heads/main`,
-    'git -C /data/library worktree remove --force /data/save-X',
+    'git -C /data/library -c core.symlinks=false worktree remove --force /data/save-X',
     'git -C /data/library rev-parse --verify --quiet mine1:p/a.md',
   ])
   expect(Object.entries(r.written).map(([p, t]) => [p.replace(/save-[a-z0-9]+/, 'save-X'), t])).toEqual([['/data/save-X/p/a.md', 'mine']])
@@ -106,7 +106,7 @@ test('a refused signature or a lost network answers the error and removes the wo
   for (const [step, answer] of [['commit', { exitCode: 128, stderr: 'failed to sign' }], ['push', new Error('git push: timed out')]] as const) {
     const r = remote({ answer: argv => (argv.includes(step) ? answer : {}) })
     expect(await saveToRepo(r.$, opts, change)).toEqual({ error: expect.stringMatching(/failed to sign|timed out/) })
-    expect(r.steps()).toContain('git -C /data/library worktree remove --force /data/save-X')
+    expect(r.steps()).toContain('git -C /data/library -c core.symlinks=false worktree remove --force /data/save-X')
   }
   const offline = remote({ answer: argv => (argv.includes('fetch') ? { exitCode: 128, stderr: 'could not resolve host' } : {}) })
   expect(await saveToRepo(offline.$, opts, change)).toEqual({ error: 'git fetch failed (128): could not resolve host' })
