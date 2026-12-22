@@ -11,8 +11,8 @@
 - `/p` opens the picker.
 - `/p <name> [text]` fills the prompt box with the prompt.
 - `/p send <name> [text]` sends the prompt as your own. One that starts with a slash command is filled instead: press Enter.
-- `/p save <name> [text]` saves the text, or your draft, as `<name>`.
-- `/p rm <name>` removes a scratchpad prompt.
+- `/p save <name> [text]` saves the text, or your draft, as the clipping `<name>`.
+- `/p rm <name>` removes a clipping.
 - `/p list` prints every prompt and its source.
 - `/p sync` pulls the repository and rereads every source.
 - `/p status` shows each source's count, the last sync and any error; see the README.

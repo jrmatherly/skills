@@ -1,13 +1,13 @@
 import type { EngineInterface } from 'claude-code'
 
-export type Source = 'scratch' | 'library' | 'snippetslab'
+export type Source = 'clipping' | 'library' | 'snippetslab'
 export type PromptEntry = {
   name: string // lower-case slug, the key typed after /p or ;;
   aliases: string[]
   description: string
   source: Source
-  body?: string // library and scratch carry it; snippetslab loads it on use
-  ref?: string // library: file path; snippetslab: snippet UUID
+  body?: string // library and clippings carry it; snippetslab loads it on use
+  ref?: string // library: file path; clipping: its id; snippetslab: snippet UUID
 }
 
 export const message = (x: unknown): string => (x instanceof Error ? x.message : String(x))
@@ -16,7 +16,7 @@ export const slug = (s: string): string =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
 // A control character makes the engine refuse the whole pane
-const clean = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim()
+export const clean = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim()
 
 const unquote = (v: string) => v.trim().replace(/^(["'])(.*)\1$/, '$2')
 

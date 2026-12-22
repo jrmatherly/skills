@@ -1,9 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PromptEditInput, PromptOrigin, Register } from 'claude-code'
+import { migrateScratch, namedId, removeClip, saveNamed } from './clips'
 import { bodyOf, config, type Config, filledCommand, fillReply, fire, FOLDED, index, isCommand, isDraft, matching, PANE, pick, rebuildIndex, RESERVED, resolve, rows, sendArgs, sync } from './core'
 import { expand, find, findTriggers, replaceTriggers } from './expand'
 import { message, slug, type PromptEntry } from './library'
-import { removeScratch, saveScratch } from './scratch'
 import type { SyncStatus } from './sync'
 
 // The draft the person last typed, kept here because typing a command over it empties the box before
@@ -41,7 +41,7 @@ async function statusText($: EngineInterface, cfg: Config): Promise<string> {
   const s = ((await $.store.get('sync')) ?? {}) as SyncStatus
   const count = (source: string) => index.entries.filter(x => x.source === source).length
   return [
-    `scratch: ${count('scratch')}`,
+    `clippings: ${index.clipCount}`,
     `library: ${count('library')}`,
     ...(cfg.snippetslabFolder ? [`snippetslab: ${count('snippetslab')}`] : []),
     // the URL is left out: it can hold a token
@@ -57,9 +57,10 @@ async function save($: EngineInterface, cfg: Config, name: string, body: string,
   const key = slug(name)
   if (RESERVED.includes(key)) return { text: `${key} is a /p subcommand, so /p could not reach it. Pick another name.`, isSaved: false }
   const marker = body.match(FOLDED)?.[0]
-  // saveScratch refuses a name with no letters or digits
+  // saveNamed refuses a name with no letters or digits
   if (marker && key) return { text: `Not saved: ${marker} hides part of the text, and the plugin can't read it from the box. Type /p save ${key} and a space, paste the whole text there, and press Enter.`, isSaved: false }
-  const saved = await saveScratch($, name, body)
+  const project = (await $.session.root().catch(() => '')).split(/[\\/]/).filter(Boolean).at(-1) ?? ''
+  const saved = await saveNamed($, name, body, { project, createdAt: await $.clock.now() })
   if ('error' in saved) return { text: saved.error, isSaved: false }
   await rebuildIndex($, cfg)
   return { text: `${saved.isReplaced ? 'Replaced' : 'Saved'} ${saved.name}${how}.`, isSaved: true }
@@ -76,7 +77,7 @@ async function helpText($: EngineInterface): Promise<string> {
 const line = (x: PromptEntry, isShadowed: boolean) =>
   `${x.name} (${x.source})${x.description ? `: ${x.description}` : ''}${isShadowed ? ' (shadowed)' : ''}`
 // The command row draws markdown after a `prompts:` label on the first line, so that line is a plain count; then one bold heading per source and a bullet per prompt.
-const SOURCES = ['scratch', 'library', 'snippetslab'] as const
+const SOURCES = ['clipping', 'library', 'snippetslab'] as const
 const bullet = (x: PromptEntry, isShadowed: boolean) =>
   `- \`${x.name}\`${x.description ? `: ${x.description}` : ''}${isShadowed ? ' *(shadowed)*' : ''}`
 
@@ -120,7 +121,8 @@ export const register: Register = (on, options) => {
       immediate: true, // queued until the turn ends, a fill would replace what was typed since (measured)
     })
     // Side by side: rebuildIndex's generation counter keeps a slow first build from overwriting the sync's rebuild.
-    void Promise.all([rebuildIndex($, cfg), sync($, cfg)]).catch(x => $.ui.toast(`${message(x)}`))
+    void $.clock.now().then(now => migrateScratch($, now)).catch(x => $.ui.toast(`Your scratchpad prompts could not be moved to clippings: ${message(x)}`))
+      .then(() => Promise.all([rebuildIndex($, cfg), sync($, cfg)])).catch(x => $.ui.toast(`${message(x)}`))
     return next(e)
   })
 
@@ -142,7 +144,7 @@ export const register: Register = (on, options) => {
       }
       case 'rm': {
         if (!name) return shown('Usage: `/p rm <name>`')
-        if (!(await removeScratch($, name))) return shown(`No scratch prompt named ${name}.`)
+        if (!(await removeClip($, namedId(name)))) return shown(`No clipping named ${name}.`)
         await rebuildIndex($, cfg)
         return shown(`Removed ${slug(name)}.`)
       }
@@ -221,7 +223,7 @@ export const register: Register = (on, options) => {
         <Box flexDirection="column" overflowY="scroll">
           {!hits.length && <Text dimColor>{index.entries.length ? 'No prompt matches.' : 'No prompts.'}</Text>}
           {hits.map(({ x, isShadowed }) => {
-            const id = `${x.source}:${x.ref ?? x.name}` // unique: scratch names are, and paths and UUIDs
+            const id = `${x.source}:${x.ref ?? x.name}` // unique: paths, clipping ids and UUIDs are
             return (
               <Box flexDirection="row" justifyContent="space-between" gap={1}>
                 <Text>{line(x, isShadowed)}</Text>

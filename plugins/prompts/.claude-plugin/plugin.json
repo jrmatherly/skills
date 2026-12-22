@@ -1,6 +1,6 @@
 {
   "name": "prompts",
-  "description": "A prompt library: fill or send saved prompts from a git repository, a local folder, a scratchpad and SnippetsLab, with /p and ;;name",
+  "description": "A prompt library: fill or send saved prompts from a git repository, a local folder, your clippings and SnippetsLab, with /p and ;;name",
   "author": { "name": "Jason Matherly" },
   "types": "./types/index.d.ts",
   "engines": { "claude-code": ">=2.1.337" },

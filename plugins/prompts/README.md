@@ -5,9 +5,9 @@ A prompt library for Claude Code. It puts your saved prompts in the prompt box o
 - `/p <name>` fills the prompt box with a saved prompt.
 - `;;name` inside a prompt is replaced with the saved prompt when you send.
 - `/p` opens a picker.
-- `/p save` keeps text in a scratchpad.
+- `/p save` keeps text as a clipping.
 
-The prompts are yours. They come from a git repository or a local folder of Markdown files, from the scratchpad, and from one SnippetsLab folder if you name one.
+The prompts are yours. They come from a git repository or a local folder of Markdown files, from your named clippings, and from one SnippetsLab folder if you name one.
 
 ## Install
 
@@ -36,7 +36,7 @@ Start a new session after the install.
 
 ## Configure
 
-Every option is optional. With none set, the plugin has only the scratchpad. With none of `repo`, `local_dir` and `snippetslab_folder` set, `/p sync` and `/p status` say how to add your prompts.
+Every option is optional. With none set, the plugin has only your clippings. With none of `repo`, `local_dir` and `snippetslab_folder` set, `/p sync` and `/p status` say how to add your prompts.
 
 | Option | Title | Default | Meaning |
 | --- | --- | --- | --- |
@@ -120,7 +120,7 @@ prompts/
 
 The plugin picks one prompt per name and marks the others `(shadowed)` in `/p list` and the picker:
 
-1. A scratchpad prompt wins over a library prompt. A library prompt wins over a SnippetsLab prompt.
+1. A named clipping wins over a library prompt. A library prompt wins over a SnippetsLab prompt.
 2. In the library, which is `local_dir` and the repository together, the file whose full path sorts first wins.
 3. In SnippetsLab, the title that sorts first wins.
 
@@ -137,11 +137,11 @@ A prompt's own name wins over another prompt's alias.
 | `/p` | Opens the picker |
 | `/p <name> [text]` | Replaces the contents of the prompt box with the expanded prompt. You read it, edit it, and send it yourself |
 | `/p send <name> [text]` | Sends the expanded prompt as your own prompt, without showing it first. If a turn is running, the prompt is sent when the session is idle. A prompt that starts with a slash command is filled into the box instead, for you to press Enter |
-| `/p save <name> [text]` | Saves `text` to the scratchpad as `<name>`. With no `text`, saves your draft (see [Save a draft](#save-a-draft)) |
-| `/p rm <name>` | Removes a scratchpad prompt |
+| `/p save <name> [text]` | Saves `text` as the clipping `<name>`. With no `text`, saves your draft (see [Save a draft](#save-a-draft)) |
+| `/p rm <name>` | Removes the clipping `<name>` |
 | `/p list` | Prints every prompt with its source and description, shadowed ones marked |
 | `/p sync` | Pulls the repository now and reads every source again |
-| `/p status` | Prints the count of prompts per source, the time of the last repository pull, and any errors |
+| `/p status` | Prints the count of clippings and of prompts per source, the time of the last repository pull, and any errors |
 | `/p help` | Prints the cheat sheet |
 
 The replies to `/p` are shown to you and are not added to the conversation that Claude sees.
@@ -212,17 +212,21 @@ On a mobile app that does not draw the filter field, the picker lists every prom
 
 ## Manage
 
-### The scratchpad
+### Clippings
 
-The scratchpad holds prompts that you save from a session. The plugin keeps them in its own store on your machine, so they are there in later sessions.
+A clipping is text you keep on this machine, in the plugin's own store. Every project and every later session sees the same clippings, and each stays until you delete it. One with a name is also a prompt.
+
+They are plain text in a file that only your account can read. Don't keep passwords or keys there.
 
 - `/p save draft Look at $ARGUMENTS` saves the text as `draft`. A second save to the same name replaces the first, and the reply says `Replaced draft.`
 - `/p draft` fills it, and `;;draft` expands it, like any other prompt.
-- `/p rm draft` removes it. `/p rm` removes scratchpad prompts only.
+- `/p rm draft` removes it. `/p rm` removes clippings only.
 - `/p save draft` with no text saves your current draft (see [Save a draft](#save-a-draft)).
-- A prompt over 64 KiB is refused, and so is a name that is a `/p` subcommand.
+- A clipping over 64 KiB is refused, and so is a name that is a `/p` subcommand.
 
-A scratchpad prompt shadows a library prompt of the same name. To move a scratchpad prompt into your repository, fill it with `/p <name> $ARGUMENTS`, which keeps each `$ARGUMENTS` in place. Copy the text into a new `<name>.md` file in the repository. If the prompt had no `$ARGUMENTS`, delete the `$ARGUMENTS` line that the fill added at the end. Push, run `/p rm <name>`, and then run `/p sync`.
+A named clipping shadows a library prompt of the same name. To move one into your repository, fill it with `/p <name> $ARGUMENTS`, which keeps each `$ARGUMENTS` in place. Copy the text into a new `<name>.md` file in the repository. If the prompt had no `$ARGUMENTS`, delete the `$ARGUMENTS` line that the fill added at the end. Push, run `/p rm <name>`, and then run `/p sync`.
+
+Prompts that an earlier version kept in its scratchpad become named clippings the next time a session starts.
 
 ### SnippetsLab
 
@@ -243,7 +247,7 @@ claude plugin marketplace update jrmatherly-skills
 claude plugin update prompts@jrmatherly-skills
 ```
 
-**Pull your prompts.** A session pulls the repository in the background at its start, when the last pull is older than `refresh_hours` or when `repo` or `branch` changed. The session does not wait for the pull. `/p sync` pulls at once. If another session is in the middle of a pull, `/p sync` says so and you try again in a minute. With no `repo` set, `/p sync` still reads `local_dir`, the scratchpad, and SnippetsLab again.
+**Pull your prompts.** A session pulls the repository in the background at its start, when the last pull is older than `refresh_hours` or when `repo` or `branch` changed. The session does not wait for the pull. `/p sync` pulls at once. If another session is in the middle of a pull, `/p sync` says so and you try again in a minute. With no `repo` set, `/p sync` still reads `local_dir`, your clippings, and SnippetsLab again.
 
 **Check the state.** `/p status` prints the counts, the last pull time, the last git error, and any limit that the file walk reached. A failed pull also shows once as a pop-up message. The last good copy of the repository stays in use. A wrong `folder` or `local_dir` shows as `library: cannot read <path>: <cause>`.
 

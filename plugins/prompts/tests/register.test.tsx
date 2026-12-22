@@ -16,6 +16,7 @@ function world(on: On, files: Record<string, string>, fill: PromptFillResult = {
   const submitted: string[] = []
   on('command.register', ($, e) => { specs.push(e); return { value: { command: e.name } } })
   on('session.start', () => ({ cwd: '/work' }))
+  on('session.root', () => ({ value: '/home/me/work' }))
   on('process.hookEnv', () => ({ value: env }))
   on('fs.list', ($, e) => {
     const dir = `${e.path}/`
@@ -267,15 +268,15 @@ test('/p replies /p failed when its hook throws', async ($, on) => {
   expect(await p($, 'status')).toEqual({ text: expect.stringMatching(/^\/p failed: .*store down/), isTextDisplayOnly: true })
 })
 
-test('a failing scratchpad still loads the library, and /p status says why', { options: LOCAL }, async ($, on) => {
+test('failing clippings still load the library, and /p status says why', { options: LOCAL }, async ($, on) => {
   const w = world(on, { '/prompts/review.md': 'Review' }, undefined, undefined, false)
   on('store.keys', () => ({ deny: 'keys down' }))
   on('store.get', () => ({ value: undefined }))
   await start($)
   await w.clock.settle()
   const lines = (await p($, 'status')).text!.split('\n')
-  expect(lines.slice(0, 2)).toEqual(['scratch: 0', 'library: 1'])
-  expect(lines[2]).toMatch(/^scratch: .*keys down/)
+  expect(lines.slice(0, 2)).toEqual(['clippings: 0', 'library: 1'])
+  expect(lines[2]).toMatch(/^clippings: .*keys down/)
 })
 
 test('an empty body fills, sends and expands nothing', { options: LOCAL }, async ($, on) => {
@@ -337,6 +338,16 @@ test('/p save draft with text, then /p draft fills it', async ($, on) => {
   expect(await p($, 'save draft Look at $ARGUMENTS')).toEqual({ text: 'Saved draft.', isTextDisplayOnly: true })
   await p($, 'draft auth.ts')
   expect(w.fills.map(f => f.text)).toEqual(['Look at auth.ts'])
+})
+
+test('a scratchpad prompt from an earlier version is there from the start', async ($, on) => {
+  const w = world(on, {}, undefined, undefined, { 'scratch:draft': 'Look at $ARGUMENTS' })
+  await start($)
+  await w.clock.settle()
+  expect((await p($, 'list')).text).toBe('1 prompt\n\n**clipping** (1)\n- `draft`')
+  await p($, 'draft auth.ts')
+  expect(w.fills.map(f => f.text)).toEqual(['Look at auth.ts'])
+  expect(w.toasts).toEqual([])
 })
 
 test('/p save slugs the name', async ($, on) => {
@@ -524,7 +535,7 @@ test('/p rm draft removes it', async ($, on) => {
   await p($, 'save draft x')
   expect(await p($, 'rm draft')).toEqual({ text: 'Removed draft.', isTextDisplayOnly: true })
   expect((await p($, 'draft')).text).toBe('No prompt named draft.')
-  expect((await p($, 'rm draft')).text).toBe('No scratch prompt named draft.')
+  expect((await p($, 'rm draft')).text).toBe('No clipping named draft.')
 })
 
 test('/p sync forces a fetch and rebuilds', { options: { repo: REPO } }, async ($, on) => {
@@ -602,7 +613,7 @@ test('/p status lists sources, counts, last sync and errors', { options: { repo:
   const out = await p($, 'status')
   expect(out.isTextDisplayOnly).toBe(true)
   expect(out.text).toBe([
-    'scratch: 1',
+    'clippings: 1',
     'library: 2',
     'snippetslab: 0',
     'repo (main): last sync never',
@@ -628,7 +639,7 @@ test('a root that cannot be listed shows in /p status', { options: { local_dir: 
   const w = world(on, { '/prompts/review.md': 'Review' })
   await start($)
   await w.clock.settle()
-  expect((await p($, 'status')).text).toBe(['scratch: 0', 'library: 0', 'library: cannot read /typo: prompts: $.fs.list: ENOENT'].join('\n'))
+  expect((await p($, 'status')).text).toBe(['clippings: 0', 'library: 0', 'library: cannot read /typo: prompts: $.fs.list: ENOENT'].join('\n'))
 })
 
 test('subcommands ignore case, and /p status flags a reserved alias', { options: LOCAL }, async ($, on) => {
@@ -647,7 +658,7 @@ test('/p list prints every entry, marking shadowed ones', { options: LOCAL }, as
   await p($, 'save x mine')
   const out = await p($, 'list')
   expect(out).toEqual({
-    text: '2 prompts, 1 shadowed\n\n**scratch** (1)\n- `x`\n\n**library** (2)\n- `review`: Review the diff\n- `x` *(shadowed)*',
+    text: '2 prompts, 1 shadowed\n\n**clipping** (1)\n- `x`\n\n**library** (2)\n- `review`: Review the diff\n- `x` *(shadowed)*',
     isTextDisplayOnly: true,
   })
 })
@@ -764,7 +775,7 @@ test('Fill fills and closes', { options: LOCAL }, async ($, on) => {
   await p($, 'save review mine') // the shadowed library row fills its own body
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await ui.press({ key: `fill:${REVIEW_KEY}` })
-  await ui.press({ key: 'fill:scratch:review' })
+  await ui.press({ key: 'fill:clipping:named-review' })
   expect(w.fills.map(f => f.text)).toEqual(['Review', 'mine'])
   expect(w.closed).toEqual(['prompts', 'prompts'])
   expect(await ui.find({ type: 'Text', text: /shadowed/ })).toBeDefined()
@@ -853,7 +864,7 @@ test('Save draft saves the box, else the remembered draft, then clears the name'
   await ui.press({ key: 'save' })
   expect(w.toasts).toEqual(['Saved boxed from the prompt box (10 characters).'])
   expect((await ui.find({ type: 'Input', key: 'name' }))?.props.value).toBe('')
-  expect(await ui.findAll({ type: 'Button', key: 'fill:scratch:boxed' })).toHaveLength(1)
+  expect(await ui.findAll({ type: 'Button', key: 'fill:clipping:named-boxed' })).toHaveLength(1)
   await type($, w, ' too')
   w.setBox('')
   await ui.input({ key: 'name', text: 'boxed' }) // Enter in the name field
@@ -882,7 +893,7 @@ test('Save draft refuses an empty name, no draft, a reserved name and 64 KiB', {
     'list is a /p subcommand, so /p could not reach it. Pick another name.',
     '"big" is over 64 KiB, so it was not saved.',
   ])
-  expect((await p($, 'list')).text).not.toContain('scratch')
+  expect((await p($, 'list')).text).not.toContain('clipping')
   await ui.unmount()
 })
 

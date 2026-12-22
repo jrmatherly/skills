@@ -5,8 +5,8 @@ import { expand, find, findTriggers, merge, replaceTriggers } from '../hooks/exp
 const e = (name: string, source: Source, ref = `/${source}/${name}.md`, aliases: string[] = []): PromptEntry =>
   ({ name, aliases, description: '', source, body: name, ref })
 
-test('scratch shadows library shadows snippetslab', () => {
-  const [s, l, n] = [e('x', 'scratch'), e('x', 'library'), e('x', 'snippetslab')]
+test('a clipping shadows library shadows snippetslab', () => {
+  const [s, l, n] = [e('x', 'clipping'), e('x', 'library'), e('x', 'snippetslab')]
   expect(merge([[s], [l], [n]])).toEqual({ entries: [s], shadowed: [l, n] })
 })
 
@@ -16,7 +16,7 @@ test('within a source the first wins', () => {
 })
 
 test('exact name beats alias', () => {
-  const review = e('review', 'scratch', '/r.md', ['cr'])
+  const review = e('review', 'clipping', '/r.md', ['cr'])
   const cr = e('cr', 'library')
   expect(find([review, cr], 'cr')).toBe(cr)
   expect(find([review, cr], 'review')).toBe(review)

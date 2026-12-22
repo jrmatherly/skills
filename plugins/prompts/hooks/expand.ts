@@ -1,6 +1,6 @@
 import type { PromptEntry } from './library'
 
-// `lists` come in resolution order (scratch, library, snippetslab), each sorted; the first entry with a name wins.
+// `lists` come in resolution order (clipping, library, snippetslab), each sorted; the first entry with a name wins.
 export function merge(lists: PromptEntry[][]): { entries: PromptEntry[]; shadowed: PromptEntry[] } {
   const seen = new Set<string>()
   const entries: PromptEntry[] = []

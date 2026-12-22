@@ -1,12 +1,12 @@
 import type { EngineInterface, PluginOptions, PromptFilled, PromptSubmitArgs } from 'claude-code'
+import { asEntry, type Clip, listClips } from './clips'
 import { expand, find, merge } from './expand'
 import { message, readLibrary, slug, type PromptEntry } from './library'
-import { listScratch } from './scratch'
 import { listSnippets, snippetBody } from './snippetslab'
 import { syncRepo, type SyncResult, type SyncStatus } from './sync'
 
 export type Config = { repo: string; branch: string; folder: string; localDir: string; snippetslabFolder: string; refreshHours: number }
-export type Index = { entries: PromptEntry[]; shadowed: PromptEntry[]; errors: string[] }
+export type Index = { entries: PromptEntry[]; shadowed: PromptEntry[]; errors: string[]; clipCount: number }
 
 export const config = (o: PluginOptions): Config => ({
   repo: String(o.repo ?? ''),
@@ -24,7 +24,7 @@ export const refreshHours = (v: unknown): number => {
   return Number.isFinite(n) && n >= 0 ? n : REFRESH_HOURS
 }
 
-export let index: Index = { entries: [], shadowed: [], errors: [] }
+export let index: Index = { entries: [], shadowed: [], errors: [], clipCount: 0 }
 
 let knownDataDir: string | undefined // fixed for the session; hookEnv also creates the folder each call
 export async function dataDir($: EngineInterface): Promise<string> {
@@ -46,15 +46,16 @@ async function loadIndex($: EngineInterface, cfg: Config): Promise<Index> {
     } catch (x) { errors.push(`library: ${message(x)}`) }
   }
   const none: { entries: PromptEntry[]; error?: string } = { entries: [] }
-  const [scratch, library, snippets] = await Promise.all([
-    listScratch($).catch(x => { errors.push(`scratch: ${message(x)}`); return [] }),
+  const [clips, library, snippets] = await Promise.all([
+    listClips($).catch((x): Clip[] => { errors.push(`clippings: ${message(x)}`); return [] }),
     readLibrary($, roots),
     cfg.snippetslabFolder ? listSnippets($, cfg.snippetslabFolder).catch(x => ({ entries: [], error: message(x) })) : none,
   ])
   errors.push(...library.errors.map(e => `library: ${e}`))
   if (library.capped) errors.push(`library: ${library.capped}`)
   if (snippets.error) errors.push(`snippetslab: ${snippets.error}`)
-  return { ...merge([scratch, library.entries, snippets.entries]), errors }
+  const named = clips.flatMap(c => asEntry(c) ?? []).sort((a, b) => (a.name < b.name ? -1 : 1))
+  return { ...merge([named, library.entries, snippets.entries]), errors, clipCount: clips.length }
 }
 
 let generation = 0
@@ -75,7 +76,7 @@ export async function rebuildIndex($: EngineInterface, cfg: Config): Promise<voi
 // Toasts a sync error once per new text, and rebuilds only when a sync landed or was forced.
 export async function sync($: EngineInterface, cfg: Config, force = false): Promise<SyncResult> {
   if (!cfg.repo) {
-    if (force) await rebuildIndex($, cfg) // /p sync still rereads local_dir, the scratchpad and SnippetsLab
+    if (force) await rebuildIndex($, cfg) // /p sync still rereads local_dir, the clippings and SnippetsLab
     return {}
   }
   let before: SyncStatus = {}
