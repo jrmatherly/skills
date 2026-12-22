@@ -17,9 +17,10 @@ const tab = atom({ plugin: 'prompts', key: 'tab' } as const, 'prompts')
 const opened = atom({ plugin: 'prompts', key: 'open' } as const, null)
 const saving = atom({ plugin: 'prompts', key: 'saving' } as const, null)
 
+const ROWS = 28 // asked of the terminal, which gives what it has
 const SAVING = 'Saving… Approve the signature if your key asks for it.'
 const STALE = 'Another session changed this. Copy your text, then open it again.'
-const REACH = 'Press Ctrl+X, then Tab, to type here.'
+const REACH = 'To type here, run /p, or press Ctrl+X then Tab until this line goes away.' // the chord visits the band's buttons first (measured)
 
 const entryOf = (id: string) => rows().find(r => idOf(r.x) === id)?.x
 const line = (x: PromptEntry, isShadowed: boolean) =>
@@ -46,7 +47,7 @@ export async function openPanel($: EngineInterface, cfg: Config, to: { tab: Tab;
   await update($, query, () => '')
   await update($, tab, () => to.tab)
   await go($, to.open ?? null)
-  if (!(await $.ui.open({ id: PANE, title: 'Prompts', focus: true, closeOnEscape: true })).isPlaced) {
+  if (!(await $.ui.open({ id: PANE, title: 'Prompts', focus: true, closeOnEscape: true, rows: ROWS })).isPlaced) {
     await $.ui.close({ id: PANE }) // left open, it would appear unasked once the app attaches
     return false
   }
@@ -62,9 +63,33 @@ async function go($: EngineInterface, to: Open): Promise<void> {
   await update($, opened, () => to)
 }
 
+// In the terminal a pressed button that the next view doesn't draw takes the keyboard with it, and what is typed next goes to
+// the prompt (measured). Refused, harmlessly, while the panel doesn't have the keyboard.
+async function focusMain($: EngineInterface, cfg: Config): Promise<void> {
+  const open = await read($, opened)
+  let key = 'back'
+  if (!open) key = (await read($, tab)) === 'clippings' ? `new:${(await newClipBox($)).rev}` : 'q'
+  else if (open.view === 'use') key = textKey(open.id)
+  else if (open.view === 'clip') {
+    const box = await clipBox($, open.id)
+    if (box && !hasControl(box.saved)) key = `clip:${open.id}`
+  } else if (open.view === 'new' || open.id.startsWith('library:')) {
+    const at = open.view === 'new' ? NEW : `edit:${open.id}`
+    const d = await draftOf($, cfg, at)
+    if (!('error' in d) && !isReadOnly(d.edit)) key = `body:${at}:${d.rev}`
+  }
+  await $.ui.focus({ requestId: PANE, key }).catch(() => {})
+}
+
+async function visit($: EngineInterface, cfg: Config, to: Open): Promise<void> {
+  await go($, to)
+  await focusMain($, cfg)
+}
+
 // Text typed for $ARGUMENTS, by the open prompt's id. In memory only.
 const added = new Map<string, string>()
 let addedRev = 0
+const textKey = (id: string) => `text:${id}:${addedRev}`
 
 // `id` is a row's, or an edit's key: then the text as edited is used.
 async function wanted($: EngineInterface, cfg: Config, id: string): Promise<{ name: string; body: string } | { error: string }> {
@@ -84,7 +109,7 @@ export async function usePrompt($: EngineInterface, cfg: Config, id: string, isS
   if ('error' in w) return $.ui.toast(clean(w.error))
   if (!w.body.trim()) return $.ui.toast(`${w.name} is empty`)
   if (!w.body.includes(ARGS)) return void (await pick($, w.name, w.body, isSend))
-  if ((await $.ui.open({ id: PANE, title: 'Prompts', focus: true, closeOnEscape: true })).isPlaced) return go($, { view: 'use', id })
+  if ((await $.ui.open({ id: PANE, title: 'Prompts', focus: true, closeOnEscape: true, rows: ROWS })).isPlaced) return visit($, cfg, { view: 'use', id })
   await $.ui.close({ id: PANE })
   $.ui.toast(`Type /p ${w.name} and the text for it.`)
 }
@@ -124,6 +149,7 @@ async function keepNew($: EngineInterface, v: string): Promise<void> {
     await emptyNewClip($, box)
     await refreshClips($)
     redraw($)
+    await $.ui.focus({ requestId: PANE, key: `new:${box.rev}` }).catch(() => {})
   } finally { isKeeping.now = false }
 }
 
@@ -141,7 +167,9 @@ export function registerPanel(on: On, cfg: Config): void {
     const { Box, Button, Input, Text } = $.ui.resolve(e)
     const [q, at, open, busy] = [await read($, query), await read($, tab), await read($, opened), await read($, saving)]
     counts ??= await useCounts($)
-    const goTo = (to: Open) => () => go($, to)
+    // The terminal scrolls the panel past its height, so there a tall box leaves room for the other `used` rows.
+    const tall = (used: number) => (e.surface === 'terminal' ? Math.min(12, Math.max(3, e.props.scroll.bodyRows - used)) : 12)
+    const goTo = (to: Open) => () => visit($, cfg, to)
     const hint = e.surface === 'terminal' && !e.props.isFocused && <Text dimColor>{REACH}</Text>
     const page = (title: string, ...body: unknown[]) => (
       <Box flexDirection="column" gap={1}>
@@ -162,11 +190,15 @@ export function registerPanel(on: On, cfg: Config): void {
         <Text>{`Delete ${clean(name)}?`}</Text>
         {bar(
           <Button key="delete:yes" onPress={async () => { holder.isAsking = false; await yes() }}>Delete</Button>,
-          <Button key="delete:no" variant="primary" onPress={() => { holder.isAsking = false; redraw($) }}>Keep</Button>,
+          <Button key="delete:no" variant="primary" onPress={() => { holder.isAsking = false; redraw($); return focusMain($, cfg) }}>Keep</Button>,
         )}
       </Box>
     )
-    const askButton = (holder: { isAsking?: boolean }) => <Button key="delete" onPress={() => { holder.isAsking = true; redraw($) }}>Delete</Button>
+    const askButton = (holder: { isAsking?: boolean }) => <Button key="delete" onPress={async () => {
+      holder.isAsking = true
+      redraw($)
+      await $.ui.focus({ requestId: PANE, key: 'delete:no' }).catch(() => {})
+    }}>Delete</Button>
 
     if (open?.view === 'use') {
       const { id } = open
@@ -177,7 +209,7 @@ export function registerPanel(on: On, cfg: Config): void {
       const editing: Open = key === NEW ? { view: 'new', id: 'new' } : key.startsWith('edit:') ? { view: 'edit', id: key.slice('edit:'.length) } : null
       return page(w.name,
         <Text>Text to add</Text>,
-        <Input key={`text:${id}:${addedRev}`} autoFocus rows={3} value={cleanLines(text)} submitLabel="Use"
+        <Input key={textKey(id)} autoFocus rows={3} value={cleanLines(text)} submitLabel="Use"
           onInput={v => { added.set(id, v); showSoon($) }}
           onSubmit={v => { added.set(id, given(v, added.get(id) ?? '')); return useWith($, cfg, id, false) }} />,
         <Text dimColor>{cleanLines(expand(w.body, text || ARGS))}</Text>,
@@ -200,19 +232,19 @@ export function registerPanel(on: On, cfg: Config): void {
         const isNew = await newFrom($, cfg, { id, version: box.version, name: clip.name ?? '', text: box.text })
         if (!isNew) $.ui.toast('Save or discard the new prompt you started first.')
         await update($, tab, () => 'prompts')
-        await go($, { view: 'new', id: 'new' })
+        await visit($, cfg, { view: 'new', id: 'new' })
       }
       return page(clip.name ?? clipTitle(clip.text),
         box.isStale && <Text color="warning">{STALE}</Text>,
         isFixed ? <Text>{cleanLines(box.text)}</Text>
-          : <Input key={`clip:${id}`} autoFocus rows={12} value={cleanLines(box.text)} submitLabel="Save" onInput={v => typedClip($, id, box, v)}
+          : <Input key={`clip:${id}`} autoFocus rows={tall(4)} value={cleanLines(box.text)} submitLabel="Save" onInput={v => typedClip($, id, box, v)}
               onSubmit={async v => {
                 box.text = given(v, box.text)
                 if (!box.text.trim()) return $.ui.toast('There is no text to keep.')
                 await saveClip($, id, box)
                 if (box.text === box.saved) $.ui.toast('Saved')
               }} />,
-        box.isAsking ? ask(clip.name ?? 'this clipping', box, async () => { await deleteClip($, id); await go($, null) }) : bar(
+        box.isAsking ? ask(clip.name ?? 'this clipping', box, async () => { await deleteClip($, id); await visit($, cfg, null) }) : bar(
           <Button key="insert" onPress={() => insert($, box.text)}>Insert</Button>,
           <Button key="copy" onPress={() => copy($, box.text)}>Copy</Button>,
           <Button key="pin" onPress={() => pinClip($, id, box, !clip.isPinned)}>{clip.isPinned ? 'Unpin' : 'Pin'}</Button>,
@@ -247,7 +279,10 @@ export function registerPanel(on: On, cfg: Config): void {
         onEnd: async (went: 'saved' | 'closed' | 'kept') => {
           await update($, saving, () => null)
           const now = await read($, opened)
-          if (went === 'closed' && now?.view === open.view && now.id === open.id) await update($, opened, () => null)
+          if (went === 'closed' && now?.view === open.view && now.id === open.id) {
+            await update($, opened, () => null)
+            await focusMain($, cfg)
+          }
         },
       }
       const start = (isDelete = false) => save($, cfg, key, d, isDelete, done)
@@ -266,20 +301,22 @@ export function registerPanel(on: On, cfg: Config): void {
       const where = cfg.repo && (open.view === 'new' || !cfg.localDir || !d.edit.path.startsWith(cfg.localDir)) ? 'on GitHub' : 'on disk'
       return page(open.view === 'new' ? 'New prompt' : entry?.name ?? fields.name,
         d.isStale && <Text color="warning">{STALE}</Text>,
-        d.theirs && conflict(d, where),
-        isDirty(d.edit) && !d.isStale && row('Not saved yet', <Button key="discard" onPress={async () => { await discard($, key, d); if (open.view === 'new' || !entry) await go($, null) }}>Discard</Button>),
+        isDirty(d.edit) && !d.isStale && <Text dimColor>Not saved yet</Text>,
+        // No button may come and go above a box: the terminal keeps the keyboard by position, so typing would land in another box (measured).
         field('name', 'Name', 1),
         field('description', 'Description', 1),
-        field('body', 'Prompt', 12),
+        field('body', 'Prompt', tall(isDirty(d.edit) ? 13 : 11)),
+        d.theirs && conflict(d, where),
         d.why && <Text color="error">{`Not saved: ${d.why}`}</Text>,
         busy !== null ? <Text>{SAVING}</Text>
           : d.isAsking ? ask(fields.name, d, () => start(true))
           : bar(
-            <Button key="save" variant="primary" onPress={() => start()}>Save</Button>,
+            <Button key="save" variant="primary" onPress={() => { start(); return focusMain($, cfg) }}>Save</Button>,
             <Button key="use" onPress={() => usePrompt($, cfg, key, false)}>Use</Button>,
             <Button key="send" onPress={() => usePrompt($, cfg, key, true)}>Send</Button>,
             <Button key="copy" onPress={() => copy($, d.edit.fields.body)}>Copy</Button>,
             open.view === 'edit' && askButton(d),
+            isDirty(d.edit) && <Button key="discard" onPress={async () => { await discard($, key, d); await (open.view === 'new' || !entry ? visit($, cfg, null) : focusMain($, cfg)) }}>Discard</Button>,
           ))
 
       function conflict(d: Draft, where: string) {
@@ -293,17 +330,18 @@ export function registerPanel(on: On, cfg: Config): void {
             <Text color="warning">{what}</Text>
             {raw !== null && <Text dimColor>{cleanLines(raw)}</Text>}
             {bar(
-              <Button key="mine" onPress={async () => { await takeMine($, key, d); start(isDelete) }}>{isDelete ? 'Delete anyway' : 'Keep mine'}</Button>,
-              <Button key="theirs" onPress={async () => { if (!(await takeTheirs($, key, d))) await go($, null) }}>Use theirs</Button>,
+              <Button key="mine" onPress={async () => { await takeMine($, key, d); start(isDelete); await focusMain($, cfg) }}>{isDelete ? 'Delete anyway' : 'Keep mine'}</Button>,
+              <Button key="theirs" onPress={async () => { await ((await takeTheirs($, key, d)) ? focusMain($, cfg) : visit($, cfg, null)) }}>Use theirs</Button>,
             )}
           </Box>
         )
       }
     }
 
+    const turnTo = async (to: Tab) => { await update($, tab, () => to); await focusMain($, cfg) }
     const tabs = bar(
-      <Button key="tab:prompts" variant={at === 'prompts' ? 'primary' : 'secondary'} onPress={() => update($, tab, () => 'prompts')}>{`Prompts ${index.entries.length}`}</Button>,
-      <Button key="tab:clippings" variant={at === 'clippings' ? 'primary' : 'secondary'} onPress={() => update($, tab, () => 'clippings')}>{`Clippings ${index.clips.length}`}</Button>,
+      <Button key="tab:prompts" variant={at === 'prompts' ? 'primary' : 'secondary'} onPress={() => turnTo('prompts')}>{`Prompts ${index.entries.length}`}</Button>,
+      <Button key="tab:clippings" variant={at === 'clippings' ? 'primary' : 'secondary'} onPress={() => turnTo('clippings')}>{`Clippings ${index.clips.length}`}</Button>,
     )
 
     if (at === 'clippings') {

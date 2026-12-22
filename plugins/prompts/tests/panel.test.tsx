@@ -142,6 +142,31 @@ for (const surface of SURFACES) {
   })
 }
 
+test('nothing that takes the keyboard comes or goes above the boxes', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES())
+  await begin($, w)
+  const ui = await show($, 'terminal')
+  const above = async () => {
+    const all = [...(await ui.findAll({ type: 'Button' })), ...(await ui.findAll({ type: 'Input' }))].map(x => x.key)
+    const drawn = JSON.stringify(await ui.drawn())
+    const at = (k?: string) => drawn.indexOf(JSON.stringify(k))
+    return all.filter(k => at(k) < at(BODY)).sort()
+  }
+  await ui.press({ key: `open:${REVIEW}` })
+  const before = await above()
+  expect(before).toHaveLength(3) // Back, Name, Description
+  await typeIn(ui, BODY, 'mine')
+  await w.clock.advance(400)
+  expect(await says(ui, /^Not saved yet$/)).toBe(true)
+  expect(await above()).toEqual(before)
+  w.files['/prompts/review.md'] = 'theirs'
+  await ui.press({ key: 'save' })
+  await w.clock.settle()
+  expect(await keys(ui)).toContain('mine')
+  expect(await above()).toEqual(before)
+  await ui.unmount()
+})
+
 test('Enter in a prompt box keeps the draft and writes no file', { options: LOCAL }, async ($, on) => {
   const w = world(on, FILES())
   on('process.run', () => { throw new Error('must not run git') })
@@ -307,6 +332,23 @@ test('a prompt changed elsewhere offers both, and Keep mine saves over the new v
   await ui.unmount()
 })
 
+test('Use theirs shows their text even before the next sync', { options: { repo: REPO } }, async ($, on) => {
+  const files: Record<string, string> = {}
+  const w = world(on, files)
+  const g = github(on, files, { 'review.md': 'Review' })
+  await begin($, w)
+  const ui = await show($)
+  await ui.press({ key: 'open:library:/data/library/review.md' })
+  await typeIn(ui, await bodyBox(ui), 'mine')
+  g.remote['review.md'] = 'theirs'
+  await ui.press({ key: 'save' })
+  await w.clock.settle()
+  await ui.press({ key: 'theirs' })
+  expect(files['/data/library/review.md']).toBe('Review')
+  expect(await value(ui, await bodyBox(ui))).toBe('theirs')
+  await ui.unmount()
+})
+
 test('Use theirs drops the edit; a prompt deleted elsewhere can be written again', { options: LOCAL }, async ($, on) => {
   const w = world(on, FILES())
   await begin($, w)
@@ -469,7 +511,7 @@ test('the panel says how to reach it while it has no keyboard, in the terminal o
   await begin($, w)
   for (const [surface, isFocused, expected] of [['terminal', false, true], ['terminal', true, false], ['desktop', false, false]] as const) {
     const ui = await show($, surface, isFocused)
-    expect(await says(ui, /^Press Ctrl\+X, then Tab, to type here\.$/)).toBe(expected)
+    expect(await says(ui, /^To type here, run \/p/)).toBe(expected)
     await ui.unmount()
   }
 })
