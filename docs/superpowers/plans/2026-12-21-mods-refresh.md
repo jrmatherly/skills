@@ -10,7 +10,7 @@
 
 **Spec:** the "Findings" and "Declined" sections below. There is no separate spec file. The owner's decisions in `docs/superpowers/specs/completed/2026-12-19-prompt-library.md` still hold, and nothing here changes one.
 
-**The code is written.** `2026-12-21-mods-refresh/` beside this file holds one patch per task, with its tests and docs. They were made against `2494d39`, and Tasks 1 to 3 were run from a clean clone exactly as written below. Always apply them with `--whitespace=nowarn`: stripping whitespace would corrupt the jstack patches inside the third one. If `main` has moved and a patch no longer applies, use `git apply --3way`, and rebuild the jstack patches by the README's "Change or refresh a patch".
+**The code is written.** `2026-12-21-mods-refresh/` beside this file, deleted before the pull request and still in commit `29f9522`, held one patch per task, with its tests and docs. They were made against `2494d39`, and Tasks 1 to 3 were run from a clean clone exactly as written below. Always apply them with `--whitespace=nowarn`: stripping whitespace would corrupt the jstack patches inside the third one. If `main` has moved and a patch no longer applies, use `git apply --3way`, and rebuild the jstack patches by the README's "Change or refresh a patch".
 
 ## Findings
 
@@ -164,7 +164,7 @@ The test kit can't replace a draw, so only the live run covers the `signal.abort
 | `/clear` | The band has no step row |
 
 - [x] **Step 2:** Run every step of `check.yml` locally, then `/code-review` on the branch.
-- [ ] **Step 3:** Delete `docs/superpowers/plans/2026-12-21-mods-refresh/`. On the owner's go, open the pull request. Its run is the first of `check-mod` on Linux: if validate finds no planted error there, the job goes red and says so.
+- [x] **Step 3:** Delete `docs/superpowers/plans/2026-12-21-mods-refresh/`. On the owner's go, open the pull request. Its run is the first of `check-mod` on Linux: if validate finds no planted error there, the job goes red and says so.
 - [ ] **Step 4: After "merge it":** `claude plugin marketplace update jrmatherly-skills`, then `claude plugin update` for `jstack@jrmatherly-skills` and `prompts@jrmatherly-skills`. The owner restarts Claude Code.
 - [ ] **Step 5: Desktop, not rehearsed.** In a Code tab session, repeat the first five rows of the table. Also look at whether the band draws its buttons before its text (anthropics/claude-code#113417), and whether the picker's filter field scrolls away with a long list (#118707). Both are upstream faults: record what you see, and change nothing here for them. Check that jstack's file in `~/.claude/plugins/store/` has no `steps:` key left. An older session that is still open can write one more, and the next start clears it.
 - [ ] **Step 6:** Move this plan to `completed/` with an Outcome section that holds the Desktop result. The local copies that nothing reads now can go: `~/.cache/jstack/` and the git-ignored `jstack/types/`.
