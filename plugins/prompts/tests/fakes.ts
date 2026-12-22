@@ -1,4 +1,4 @@
-import type { EngineInterface } from 'claude-code'
+import type { EngineInterface, ProcessRunInit, ProcessRunResult } from 'claude-code'
 
 type Store = EngineInterface['store']
 
@@ -21,4 +21,18 @@ export function fakeStore(entries: Record<string, unknown> = {}): Store {
     }) as Store['delete'],
     keys: async () => [...map.keys()],
   }
+}
+
+export type Answer = (argv: readonly string[]) => Partial<ProcessRunResult> | Error
+
+// A recorded $.process.run; `answer` picks each call's result by its argv.
+export function fakeRun(answer: Answer) {
+  const calls: { argv: readonly string[]; init?: ProcessRunInit }[] = []
+  const run = async (argv: readonly string[], init?: ProcessRunInit) => {
+    calls.push({ argv, init })
+    const a = answer(argv)
+    if (a instanceof Error) throw a
+    return { exitCode: 0, stdout: '', stderr: '', ...a } as ProcessRunResult
+  }
+  return { run, calls, argvs: () => calls.map(c => c.argv.join(' ')) }
 }

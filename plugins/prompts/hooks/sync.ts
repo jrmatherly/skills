@@ -7,10 +7,11 @@ export type SyncResult = SyncStatus & { isBusy?: boolean }
 
 const CLAIM_STALE_MS = 5 * 60_000
 // GCM_INTERACTIVE: Git Credential Manager opens browser auth even with terminal prompts off.
-const GIT_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes', GCM_INTERACTIVE: 'never' }
+export const GIT_ENV = { GIT_TERMINAL_PROMPT: '0', GIT_SSH_COMMAND: 'ssh -o BatchMode=yes', GCM_INTERACTIVE: 'never' }
 
 // git echoes a URL's credentials in its errors; the error is stored, toasted and shown by /p status, so it is also capped.
-const failed = (prev: SyncStatus, x: unknown): SyncStatus => ({ ...prev, error: String(x).replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"]*@/gi, '$1***@').slice(0, 500) })
+export const masked = (text: string): string => text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s'"]*@/gi, '$1***@').slice(0, 500)
+const failed = (prev: SyncStatus, x: unknown): SyncStatus => ({ ...prev, error: masked(String(x)) })
 
 export async function syncRepo(
   $: Pick<EngineInterface, 'store' | 'clock' | 'process'>,
