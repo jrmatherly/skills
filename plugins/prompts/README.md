@@ -172,7 +172,7 @@ The plugin adds one row of buttons above the prompt box: **Prompts**, **Clipping
 
 - **Prompts** and **Clippings** open the panel on that tab, even while Claude is working.
 - A prompt's button fills the prompt box, like **Use** in the panel. One that ends in `…` asks for the text for its `$ARGUMENTS` first. A SnippetsLab prompt never shows the `…`, but may ask.
-- A window under 80 columns shows only the first two. In a wider one, a name that doesn't fit is left out.
+- A prompt whose name doesn't fit in the row is left out, so a narrow window shows fewer of them.
 - Desktop often draws the row only once you type or send something in a new session.
 
 ### The panel

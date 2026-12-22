@@ -6,7 +6,6 @@ import { clean } from './library'
 import { openPanel, usePrompt } from './panel'
 
 const band = atom({ plugin: 'prompts', key: 'band' } as const, { clips: 0, top: [] }) // as in core.ts: the engine wants it declared where it is read
-const MIN_COLUMNS = 80
 const FIXED = 32 // cells for the two buttons that are always there
 
 async function keep($: EngineInterface, text: string): Promise<void> {
@@ -22,7 +21,7 @@ export function registerBand(on: On, cfg: Config): void {
     if (e.props.hasSurvey) return next(e)
     const { Box, Button } = $.ui.resolve(e)
     const { clips, top } = await read($, band)
-    let room = e.props.bodyColumns < MIN_COLUMNS ? 0 : e.props.bodyColumns - FIXED
+    let room = e.props.bodyColumns - FIXED
     const fits = top.filter(t => {
       const isFit = t.name.length + 6 <= room
       if (isFit) room -= t.name.length + 6
