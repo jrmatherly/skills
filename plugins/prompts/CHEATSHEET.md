@@ -49,6 +49,7 @@ A sent prompt is no longer a draft. An up-arrow recall becomes one only when you
 - `sync: <error>` in `/p status`: the last pull failed. For a private repository, see "Private repositories" in the README.
 - `library: cannot read <path>`: check the `folder` or `local_dir` option.
 - `snippetslab: not connected`: connect the MCP server named `snippetslab`.
+- `Not saved: [Pasted text …] hides part of the text`: type `/p save <name>` and a space, paste the whole text there, and press Enter.
 - `No draft to save.`: type the draft first, or use `/p save <name> <text>`.
 
 Full guide: https://github.com/jrmatherly/skills/tree/main/plugins/prompts

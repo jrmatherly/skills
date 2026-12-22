@@ -15,6 +15,9 @@ export const message = (x: unknown): string => (x instanceof Error ? x.message :
 export const slug = (s: string): string =>
   s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
+// A control character makes the engine refuse the whole pane
+const clean = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim()
+
 const unquote = (v: string) => v.trim().replace(/^(["'])(.*)\1$/, '$2')
 
 // Front matter is the block between a leading `---` line and the next one; `aliases` takes a `[a, b]` flow list only.
@@ -31,7 +34,7 @@ export function parseLibraryFile(path: string, text: string): PromptEntry | null
   if (!name) return null
   const aliases = (meta.aliases?.match(/^\[(.*)\]$/)?.[1] ?? '').split(',').map(a => slug(unquote(a))).filter(Boolean)
   const body = (end > 0 ? lines.slice(end + 1) : lines).join('\n').trim()
-  return { name, aliases, description: meta.description ?? '', source: 'library', body, ref: path }
+  return { name, aliases, description: clean(meta.description ?? ''), source: 'library', body, ref: path }
 }
 
 const LIMITS = { maxDepth: 6, maxFiles: 2000, maxBytes: 256 * 1024 }

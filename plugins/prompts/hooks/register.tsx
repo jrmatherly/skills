@@ -163,7 +163,12 @@ async function statusText($: EngineInterface, cfg: Config): Promise<string> {
   ].join('\n')
 }
 
+// The box folds a long paste, or the middle of a long text, into a marker, and no hook sees what it hides (anthropics/claude-code#115423).
+const FOLDED = /\[(?:Pasted text|\.\.\.Truncated text) #\d+[^\]\n]*\]/
+
 async function save($: EngineInterface, cfg: Config, name: string, body: string, how = ''): Promise<{ text: string; isSaved: boolean }> {
+  const marker = body.match(FOLDED)?.[0]
+  if (marker) return { text: `Not saved: ${marker} hides part of the text, and the plugin can't read it from the box. Type /p save ${slug(name)} and a space, paste the whole text there, and press Enter.`, isSaved: false }
   if (RESERVED.includes(slug(name))) return { text: `${slug(name)} is a /p subcommand, so /p could not reach it. Pick another name.`, isSaved: false }
   const saved = await saveScratch($, name, body)
   if ('error' in saved) return { text: saved.error, isSaved: false }
@@ -283,6 +288,7 @@ export const register: Register = (on, options) => {
       name: 'p',
       description: 'Fill, send or manage saved prompts',
       argumentHint: '[name] [text] | list | save | send | rm | sync | status | help',
+      immediate: true, // queued until the turn ends, a fill would replace what was typed since (measured)
     })
     // Side by side: rebuildIndex's generation counter keeps a slow first build from overwriting the sync's rebuild.
     void Promise.all([rebuildIndex($, cfg), sync($, cfg)]).catch(x => $.ui.toast(`${message(x)}`))

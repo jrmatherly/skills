@@ -11,7 +11,7 @@ The prompts are yours. They come from a git repository or a local folder of Mark
 
 ## Install
 
-The plugin was built and tested on Claude Code 2.1.352. A repository needs `git` on your `PATH`.
+The plugin needs Claude Code 2.1.337 or later and was tested on 2.1.354. `/p` runs at once, even while Claude is working. A repository needs `git` on your `PATH`.
 
 From a shell:
 
@@ -179,11 +179,13 @@ The pane does not update on its own after `/p save` or `/p sync`. Run `/p` again
 
 ### Save a draft
 
-Typing `/p save <name>` in the prompt box replaces the draft that was there, so the command can't read the box. Instead, the plugin remembers the last draft that you typed or pasted in this session (a long paste may save as its placeholder; check the character count), and `/p save <name>` with no text saves that draft. The reply gives its size: `Saved <name> from your draft (<n> characters).`
+Typing `/p save <name>` in the prompt box replaces the draft that was there, so the command can't read the box. Instead, the plugin remembers the last draft that you typed or pasted in this session, and `/p save <name>` with no text saves that draft. The reply gives its size: `Saved <name> from your draft (<n> characters).`
 
 - **Desktop.** Select all the text in the prompt box, then type `/p save <name>` over it and send.
 - **Terminal.** The terminal's prompt box has no selection. Press Ctrl+U until the box is empty, then type `/p save <name>` and send.
 - **Either one.** Clear the box as above, run `/p`, type a name next to **Save draft**, and press it. In Desktop, when the picker tab is already open, it saves the box as it stands.
+
+**Folded text.** The box shows a long paste as `[Pasted text #1 +60 lines]`, and the middle of a very long text as `[...Truncated text #2 +530 lines...]`. The plugin can't read what a marker hides, so it doesn't save such a draft. Type `/p save <name>` and a space, paste the whole text there, and press Enter.
 
 What counts as a draft:
 

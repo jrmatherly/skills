@@ -67,7 +67,7 @@ const send = ($: Engine, text: string, command?: { name: string; args: string })
 test('session.start registers p', async ($, on) => {
   const w = world(on, {})
   await start($)
-  expect(w.specs).toContainEqual(expect.objectContaining({ name: 'p', argumentHint: '[name] [text] | list | save | send | rm | sync | status | help' }))
+  expect(w.specs).toContainEqual(expect.objectContaining({ name: 'p', argumentHint: '[name] [text] | list | save | send | rm | sync | status | help', immediate: true }))
 })
 
 test('/p review auth.ts fills the expansion', { options: LOCAL }, async ($, on) => {
@@ -345,6 +345,16 @@ test('/p save slugs the name', async ($, on) => {
   expect((await p($, 'save My_Draft abc')).text).toBe('Saved my-draft.')
   await p($, 'my-draft')
   expect(w.fills.map(f => f.text)).toEqual(['abc'])
+})
+
+test('folded text is not saved as its marker', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  for (const marker of ['[Pasted text #1 +60 lines]', '[...Truncated text #2 +530 lines...]'])
+    expect((await p($, `save x before ${marker} after`)).text).toContain(`Not saved: ${marker} hides part of the text`)
+  await p($, 'x')
+  expect(w.fills).toEqual([])
 })
 
 test('/p save with no text and no remembered draft, or no name, saves nothing', async ($, on) => {

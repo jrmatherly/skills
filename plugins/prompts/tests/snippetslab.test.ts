@@ -66,3 +66,8 @@ test('a reply that is not JSON says so', async () => {
   const call = (async () => ({ content: [{ type: 'text', text: 'oops' }], isError: false })) as Mcp['call']
   expect(await listSnippets({ mcp: { connect: connected, call } }, 'P')).toEqual({ entries: [], error: 'search_snippets returned no JSON' })
 })
+
+test('a reply cut for length says so', async () => {
+  const call = (async () => ({ content: [{ type: 'text', text: 'Error: result (108,822 characters across 1 line) exceeds maximum allowed tokens. Output has been saved to /x' }], isError: false })) as unknown as Mcp['call']
+  expect(await listSnippets({ mcp: { connect: connected, call } }, 'Prompts')).toEqual({ entries: [], error: 'search_snippets answered with more text than Claude Code passes on' })
+})
