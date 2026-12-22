@@ -92,9 +92,10 @@ export async function migrateScratch($: Store, now: number): Promise<void> {
     const name = key.slice(SCRATCH.length)
     const clip = { text, project: '', createdAt: now }
     const { isSet } = await $.store.set(PREFIX + namedId(name), { ...clip, name }, { ifVersion: 0 })
+    let isKept = isSet || (await getClip($, namedId(name)))?.text === text
     // A name already taken by other text keeps both. The fixed id makes a second run write no second copy.
-    if (!isSet && (await getClip($, namedId(name)))?.text !== text) await $.store.set(`${PREFIX}scratch-${name}`, clip, { ifVersion: 0 })
-    await $.store.delete(key, { ifVersion: version })
+    for (const id of [`scratch-${name}`, `scratch-${name}-${now}`]) isKept ||= (await $.store.set(PREFIX + id, clip, { ifVersion: 0 })).isSet || (await getClip($, id))?.text === text
+    if (isKept) await $.store.delete(key, { ifVersion: version })
   }
 }
 

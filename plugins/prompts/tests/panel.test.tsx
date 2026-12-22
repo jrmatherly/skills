@@ -199,6 +199,21 @@ test('Use keeps what was in the box as a clipping, but not what a fill put there
   await ui.unmount()
 })
 
+test('a long fill the box has folded is still the plugin\'s own, until it is edited', { options: LOCAL }, async ($, on) => {
+  const long = Array.from({ length: 400 }, (_, i) => `line ${i}`).join('\n')
+  const w = world(on, { ...FILES(), '/prompts/long.md': long })
+  await begin($, w)
+  const folded = 'line 0\nline 1\n[...Truncated text #1 +396 lines...]\nline 398\nline 399'
+  for (const [box, isFilled] of [[folded, true], [`${folded} and mine`, false], ['[...Truncated text #1 +400 lines...]', false], [folded.replace('...Truncated text #1 +396 lines...', 'Pasted text #1 +396 lines'), false]] as const) {
+    await p($, 'long')
+    w.fills.length = 0
+    w.setBox(box)
+    await p($, 'review')
+    expect(w.fills).toHaveLength(isFilled ? 1 : 0)
+    w.setBox('')
+  }
+})
+
 test('Use with a folded paste, an image or over 64 KiB in the box fills nothing and says why', { options: LOCAL }, async ($, on) => {
   const w = world(on, FILES())
   await begin($, w)
@@ -271,6 +286,8 @@ test('an edit in another session is not overwritten, and mine stays in the box',
   expect(await says(ui, /^Another session changed this/)).toBe(true)
   expect(await value(ui, BODY)).toBe('mine too')
   expect(await w.store.get(`edit:${REVIEW}`)).toEqual(other)
+  await ui.input({ key: BODY, text: 'mine too' })
+  expect(w.toasts).toEqual([]) // no 'Draft kept.'
   await ui.press({ key: 'back' })
   await ui.press({ key: `open:${REVIEW}` })
   expect(await value(ui, await bodyBox(ui))).toBe('other')
@@ -634,8 +651,12 @@ test('the new-clipping box is stored again after another session used it', async
   await w.clock.advance(400)
   expect(await w.store.get('edit:clip')).toBe('theirs')
   expect(w.toasts).toEqual([expect.stringMatching(/^Another session is using this box/)])
+  await ui.input({ key: 'new:0', text: 'mine three' }) // Keep
+  await typeIn(ui, 'new:1', 'a second note')
+  await w.clock.advance(400)
+  expect(w.toasts).toHaveLength(2) // said again for the next text
   await w.store.delete('edit:clip')
-  await typeIn(ui, 'new:0', 'mine four')
+  await typeIn(ui, 'new:1', 'mine four')
   await w.clock.advance(400)
   expect(await w.store.get('edit:clip')).toBe('mine four')
   await ui.unmount()
@@ -674,6 +695,9 @@ test('/p keeps text typed while it waited, once, and fills nothing over an image
   w.setBox('see [Image #1]')
   expect((await p($, 'review')).text).toContain('Not filled')
   expect(w.fills).toHaveLength(3)
+  w.setBox('another thought')
+  await p($, 'send cmd') // alone: above, 'review' had already kept the text
+  expect(w.toasts.filter(t => t.startsWith('Kept'))).toHaveLength(2)
 })
 
 test('a clipping is edited, pinned and deleted', async ($, on) => {
@@ -792,14 +816,385 @@ test('age reads in minutes, hours and days', () => {
   expect([0, 59_999, 60_000, 3_600_000, 90_000_000].map(age)).toEqual(['just now', 'just now', '1 min ago', '1 h ago', '1 d ago'])
 })
 
+test('text typed on a new prompt while its save runs is kept on the prompt that now exists', { options: { repo: REPO, folder: 'mine' } }, async ($, on) => {
+  const files: Record<string, string> = {}
+  const w = world(on, files)
+  const g = github(on, files, {})
+  await begin($, w)
+  const ui = await show($)
+  await ui.press({ key: 'new' })
+  await typeIn(ui, 'name:edit:new:0', 'idea')
+  await typeIn(ui, 'body:edit:new:0', 'one')
+  const release = g.holdPush()
+  await ui.press({ key: 'save' })
+  await w.clock.settle()
+  await typeIn(ui, 'body:edit:new:0', 'one two')
+  release()
+  await w.clock.settle()
+  expect(g.remote).toEqual({ 'mine/idea.md': 'one\n' })
+  expect(await w.store.get('edit:library:/data/library/mine/idea.md')).toEqual(expect.objectContaining({ raw: 'one\n', fields: { name: 'idea', description: '', body: 'one two' } }))
+  await ui.unmount()
+})
+
+test('with a repository and a local folder, each prompt is saved where it lives', { options: { repo: REPO, ...LOCAL } }, async ($, on) => {
+  const files: Record<string, string> = FILES()
+  const w = world(on, files)
+  const g = github(on, files, { 'shared.md': 'Shared' })
+  await begin($, w)
+  const ui = await show($)
+  await ui.press({ key: `open:${REVIEW}` })
+  await typeIn(ui, await bodyBox(ui), 'private')
+  await ui.press({ key: 'save' })
+  await w.clock.settle()
+  expect(files['/prompts/review.md']).toContain('private')
+  expect(g.remote).toEqual({ 'shared.md': 'Shared' })
+  await ui.press({ key: 'back' })
+  await ui.press({ key: 'new' })
+  await typeIn(ui, 'name:edit:new:0', 'idea')
+  await typeIn(ui, 'body:edit:new:0', 'one')
+  await ui.press({ key: 'save' })
+  await w.clock.settle()
+  expect(g.remote['idea.md']).toBe('one\n')
+  expect(files['/prompts/idea.md']).toBeUndefined()
+  await ui.unmount()
+})
+
+test('Use fills nothing when the store refuses to keep what is in the box', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES())
+  await begin($, w)
+  const ui = await show($)
+  w.setBox('half a thought')
+  w.store.set = (async () => { throw new Error('store is full') }) as typeof w.store.set
+  await ui.press({ key: `use:${REVIEW}` })
+  expect(w.fills).toEqual([])
+  expect(w.toasts.at(-1)).toMatch(/^Not filled, because .* could not be kept/)
+  await ui.unmount()
+})
+
+test('Keep leaves the text in the box when it cannot be kept', async ($, on) => {
+  const w = world(on, {})
+  await begin($, w)
+  const ui = await show($)
+  await ui.press({ key: 'tab:clippings' })
+  const text = 'x'.repeat(64 * 1024 + 1)
+  await typeIn(ui, 'new:0', text)
+  await ui.input({ key: 'new:0', text })
+  expect(w.toasts.at(-1)).toMatch(/over 64 KiB/)
+  await ui.redraw()
+  expect(await value(ui, 'new:0')).toBe(text)
+  await ui.unmount()
+})
+
+test('undoing or saving here never deletes what another session stored', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES())
+  await begin($, w)
+  const ui = await show($)
+  const fields = { name: 'x', description: '', body: 'theirs' }
+  // An edit typed back to the file's own text
+  await ui.press({ key: `open:${REVIEW}` })
+  await typeIn(ui, BODY, 'mine')
+  await w.clock.advance(400)
+  await w.store.set(`edit:${REVIEW}`, { ...((await w.store.get(`edit:${REVIEW}`)) as object), fields })
+  await typeIn(ui, BODY, 'Review')
+  await w.clock.advance(400)
+  expect(await w.store.get(`edit:${REVIEW}`)).toEqual(expect.objectContaining({ fields }))
+  // A new prompt saved here
+  await ui.press({ key: 'back' })
+  await ui.press({ key: 'new' })
+  await typeIn(ui, 'name:edit:new:0', 'idea')
+  await typeIn(ui, 'body:edit:new:0', 'one')
+  await w.clock.advance(400)
+  await w.store.set('edit:new', { path: '', raw: '', base: null, fields })
+  await ui.press({ key: 'save' })
+  await w.clock.settle()
+  expect(w.files['/prompts/idea.md']).toBe('one\n')
+  expect(await w.store.get('edit:new')).toEqual(expect.objectContaining({ fields }))
+  // The new-clipping box emptied here
+  await ui.press({ key: 'tab:clippings' })
+  await typeIn(ui, 'new:0', 'mine')
+  await w.clock.advance(400)
+  await w.store.set('edit:clip', 'theirs')
+  await ui.input({ key: 'new:0', text: 'mine' })
+  expect(await w.store.get('edit:clip')).toBe('theirs')
+  await ui.unmount()
+})
+
+test('a clipping opened again before the pause ends still shows what was typed', async ($, on) => {
+  const w = world(on, {})
+  await begin($, w)
+  await p($, 'save a one')
+  const ui = await show($)
+  await ui.press({ key: 'open:clipping:named-a' })
+  await typeIn(ui, 'clip:named-a', 'mine')
+  await ui.press({ key: 'back' })
+  await ui.press({ key: 'open:clipping:named-a' })
+  expect(await value(ui, 'clip:named-a')).toBe('mine')
+  await ui.press({ key: 'pin' })
+  await typeIn(ui, 'clip:named-a', 'mine too')
+  await w.clock.advance(400)
+  expect(await w.store.get('clip:named-a')).toEqual(expect.objectContaining({ text: 'mine too', isPinned: true }))
+  await ui.unmount()
+})
+
+test('two writes of one draft do not meet, however slow the store', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES())
+  await begin($, w)
+  const ui = await show($)
+  await ui.press({ key: `open:${REVIEW}` })
+  const { set } = w.store
+  let release = () => {}
+  const held = new Promise<void>(r => { release = r })
+  w.store.set = (async (...a: Parameters<typeof set>) => { await held; return set(...a) }) as typeof set
+  await typeIn(ui, BODY, 'a')
+  await w.clock.advance(400)
+  await typeIn(ui, BODY, 'ab')
+  await w.clock.advance(400)
+  release()
+  await w.clock.settle()
+  expect(await says(ui, /^Another session/)).toBe(false)
+  expect(await w.store.get(`edit:${REVIEW}`)).toEqual(expect.objectContaining({ fields: expect.objectContaining({ body: 'ab' }) }))
+  await ui.unmount()
+})
+
+test('text typed for $ARGUMENTS stays after a refused fill', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES(), { isFilled: false })
+  await begin($, w)
+  const ui = await show($)
+  await ui.press({ key: `use:${LAND}` })
+  await typeIn(ui, `text:${LAND}:0`, 'a long answer')
+  await ui.input({ key: `text:${LAND}:0`, text: 'a long answer' })
+  await ui.redraw()
+  expect(await value(ui, `text:${LAND}:0`)).toBe('a long answer')
+  await ui.unmount()
+})
+
+test('Copy takes what is in the box, not what was last drawn', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES())
+  await begin($, w)
+  const ui = await show($)
+  await ui.press({ key: `open:${REVIEW}` })
+  await typeIn(ui, BODY, 'mine')
+  await w.clock.advance(400)
+  await typeIn(ui, BODY, 'mine too')
+  await ui.press({ key: 'copy' })
+  expect(w.copied).toEqual(['mine too'])
+  await ui.unmount()
+})
+
+test('Keep mine keeps a name they changed', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES())
+  await begin($, w)
+  const ui = await show($)
+  await ui.press({ key: `open:${REVIEW}` })
+  await typeIn(ui, BODY, 'mine')
+  w.files['/prompts/review.md'] = '---\nname: renamed\n---\nReview'
+  await ui.press({ key: 'save' })
+  await w.clock.settle()
+  await ui.press({ key: 'mine' })
+  await w.clock.settle()
+  expect(w.files['/prompts/review.md']).toBe('---\nname: renamed\n---\nmine')
+  await ui.unmount()
+})
+
+test('a second press of Save asks for no second signature, and the copy has the text after it', { options: { repo: REPO } }, async ($, on) => {
+  const files: Record<string, string> = {}
+  const w = world(on, files)
+  let commits = 0
+  const g = github(on, files, { 'review.md': 'Review' }, argv => { if (argv.includes('commit')) commits++ })
+  await begin($, w)
+  const ui = await show($)
+  const id = 'library:/data/library/review.md'
+  await ui.press({ key: `open:${id}` })
+  await typeIn(ui, `body:edit:${id}:0`, 'one')
+  await Promise.all([ui.press({ key: 'save' }), ui.press({ key: 'save' })])
+  await w.clock.settle()
+  expect(commits).toBe(1)
+  expect(g.remote['review.md']).toBe('one')
+  await ui.press({ key: 'back' })
+  await ui.press({ key: `open:${id}` })
+  expect(await value(ui, await bodyBox(ui))).toBe('one')
+  await ui.unmount()
+})
+
+test('a box opened again while its write is under way shows what was typed', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES())
+  await begin($, w)
+  await p($, 'save a one')
+  const ui = await show($)
+  const { set } = w.store
+  for (const [open, box] of [[`open:${REVIEW}`, BODY], ['open:clipping:named-a', 'clip:named-a']] as const) {
+    await ui.press({ key: open })
+    let release = () => {}
+    const held = new Promise<void>(r => { release = r })
+    w.store.set = (async (...a: Parameters<typeof set>) => { await held; return set(...a) }) as typeof set
+    await typeIn(ui, box, 'mine')
+    await w.clock.advance(400)
+    await ui.press({ key: 'back' })
+    const opening = ui.press({ key: open })
+    await w.clock.settle()
+    release()
+    await opening
+    expect(await value(ui, box)).toBe('mine')
+    w.store.set = set
+    await ui.press({ key: 'back' })
+  }
+  await ui.unmount()
+})
+
+test('text typed just before going back is not dropped for another session, unsaid', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES())
+  await begin($, w)
+  await p($, 'save a one')
+  const ui = await show($)
+  for (const [open, box, key] of [[`open:${REVIEW}`, BODY, `edit:${REVIEW}`], ['open:clipping:named-a', 'clip:named-a', 'clip:named-a']] as const) {
+    await ui.press({ key: open })
+    await w.store.set(key, key.startsWith('clip:') ? { text: 'theirs', name: 'a', project: '', createdAt: 1 } : { path: '/prompts/review.md', raw: FILES()['/prompts/review.md'], base: 1, fields: { name: 'review', description: '', body: 'theirs' } })
+    await typeIn(ui, box, 'mine')
+    await ui.press({ key: 'back' })
+    await ui.press({ key: open })
+    expect(await value(ui, box)).toBe('mine')
+    expect(await says(ui, /^Another session changed this/)).toBe(true)
+    await ui.press({ key: 'back' })
+    await ui.press({ key: open })
+    expect(await value(ui, box)).toBe('theirs') // said, so the next opening shows theirs
+    await ui.press({ key: 'back' })
+  }
+  await ui.unmount()
+})
+
+test('a clipping deleted elsewhere still gives back what was typed here', async ($, on) => {
+  const w = world(on, {})
+  await begin($, w)
+  await p($, 'save a one')
+  const ui = await show($)
+  await ui.press({ key: 'open:clipping:named-a' })
+  await typeIn(ui, 'clip:named-a', 'mine')
+  await p($, 'rm a')
+  await w.clock.advance(400)
+  await ui.redraw()
+  await ui.press({ key: 'copy' })
+  expect(w.copied).toEqual(['mine'])
+  await ui.unmount()
+})
+
+test('a refused Send keeps the text in Clippings', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES())
+  await begin($, w)
+  w.refuse('blocked by a hook')
+  const ui = await show($)
+  await ui.press({ key: `use:${LAND}` })
+  await typeIn(ui, `text:${LAND}:0`, 'a long answer')
+  await ui.press({ key: 'send' })
+  await w.clock.settle()
+  expect(w.toasts.at(-1)).toMatch(/^send land: .*The text is in Clippings\.$/)
+  const kept = await Promise.all((await w.store.keys()).filter(k => k.startsWith('clip:')).map(k => w.store.get(k)))
+  expect(kept).toEqual([expect.objectContaining({ text: 'Land a long answer now' })])
+  await ui.unmount()
+})
+
+test('a save that landed is never called failed, whatever the store does after it', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES())
+  await begin($, w)
+  await p($, 'save idea Think')
+  const ui = await show($)
+  await ui.press({ key: 'open:clipping:named-idea' })
+  await ui.press({ key: 'prompt' })
+  const { delete: remove } = w.store
+  w.store.delete = (async (k: string, o: { ifVersion: number }) => { if (k.startsWith('clip:')) throw new Error('locked'); return remove(k, o) }) as typeof remove
+  await ui.press({ key: 'save' })
+  await w.clock.settle()
+  expect(w.files['/prompts/idea.md']).toBe('Think\n')
+  expect(w.toasts[0]).toBe('Saved idea.')
+  expect(w.toasts.some(t => t.startsWith('Not saved'))).toBe(false)
+  expect(await w.store.get('edit:new')).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a draft the store refused is not called kept', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES())
+  await begin($, w)
+  const ui = await show($)
+  await ui.press({ key: `open:${REVIEW}` })
+  w.store.set = (async () => { throw new Error('store is full') }) as typeof w.store.set
+  await ui.input({ key: BODY, text: 'mine' })
+  expect(w.toasts).toEqual([expect.stringMatching(/^Your edit could not be kept/)])
+  await ui.unmount()
+})
+
+test("a conflict's buttons wait for another prompt's save", { options: { repo: REPO } }, async ($, on) => {
+  const files: Record<string, string> = {}
+  const w = world(on, files)
+  const g = github(on, files, { 'a.md': 'A', 'b.md': 'B' })
+  await begin($, w)
+  const ui = await show($)
+  await ui.press({ key: 'open:library:/data/library/a.md' })
+  await typeIn(ui, await bodyBox(ui), 'mine')
+  g.remote['a.md'] = 'theirs'
+  await ui.press({ key: 'save' })
+  await w.clock.settle()
+  await ui.press({ key: 'back' })
+  await ui.press({ key: 'open:library:/data/library/b.md' })
+  await typeIn(ui, await bodyBox(ui), 'B two')
+  const release = g.holdPush()
+  await ui.press({ key: 'save' })
+  await w.clock.settle()
+  await ui.press({ key: 'back' })
+  await ui.press({ key: 'open:library:/data/library/a.md' })
+  expect(await keys(ui)).not.toContain('mine')
+  release()
+  await w.clock.settle()
+  expect(await keys(ui)).toContain('mine')
+  await ui.unmount()
+})
+
+test('a failed read of the clippings keeps the list and says so once', async ($, on) => {
+  const w = world(on, {})
+  await begin($, w)
+  await p($, 'save a one')
+  const { get } = w.store
+  w.store.get = (async (k: string, o?: { isVersioned: true }) => { if (k.startsWith('clip:')) throw new Error('locked'); return o ? get(k, o) : get(k) }) as typeof get
+  await p($, '')
+  await w.clock.settle()
+  await p($, '')
+  await w.clock.settle()
+  expect(w.toasts).toEqual([expect.stringMatching(/^clippings: /)])
+  await p($, 'a')
+  expect(w.fills.map(f => f.text)).toEqual(['one'])
+})
+
+test('Use keeps the box again when another session deleted its clipping', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES())
+  await begin($, w)
+  w.setBox('half a thought')
+  await p($, 'review')
+  for (const k of (await w.store.keys()).filter(k => k.startsWith('clip:'))) await w.store.delete(k)
+  w.setBox('half a thought')
+  await p($, 'plan')
+  expect((await w.store.keys()).filter(k => k.startsWith('clip:'))).toHaveLength(1)
+})
+
+test('a draft of a repository no longer set is not saved into the private copy', { options: LOCAL }, async ($, on) => {
+  const path = '/data/library/x.md'
+  const w = world(on, { ...FILES(), [path]: 'X' }, undefined, undefined, { [`edit:library:${path}`]: { path, raw: 'X', base: 1, fields: { name: 'x', description: '', body: 'mine' } } })
+  await begin($, w)
+  const ui = await show($)
+  await ui.press({ key: `open:edit:library:${path}` })
+  await ui.press({ key: 'save' })
+  await w.clock.settle()
+  expect(await says(ui, /^Not saved: this prompt belongs to a repository that is no longer set/)).toBe(true)
+  expect(w.files[path]).toBe('X')
+  await ui.unmount()
+})
+
 // A repository behind the fake git: `remote` holds its files, a reset copies them into the plugin's copy, and a blob is `b:<text>`.
-function github(on: Parameters<typeof world>[0], files: Record<string, string>, remote: Record<string, string>) {
+function github(on: Parameters<typeof world>[0], files: Record<string, string>, remote: Record<string, string>, onRun: (argv: readonly string[]) => void = () => {}) {
   let held: Promise<void> | undefined
   let failing: { step: string; stderr: string } | undefined
   let staged: Record<string, string> = {}
   on('process.run', async ($, e) => {
     const argv = e.argv as readonly string[]
     const last = argv.at(-1)!
+    onRun(argv)
     const answer = (o: object = {}) => ({ value: { exitCode: 0, stdout: '', stderr: '', ...o } as never })
     if (failing && argv.includes(failing.step)) return answer({ exitCode: 128, stderr: failing.stderr })
     if (argv.includes('reset')) for (const [f, text] of Object.entries(remote)) files[`/data/library/${f}`] = text

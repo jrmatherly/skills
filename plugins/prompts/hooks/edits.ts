@@ -32,6 +32,7 @@ export type Draft = Kept & {
   version: number // of the stored copy, 0 without one
   rev: number // part of each box's key, so that text the plugin replaces is drawn even over the same value
   isStale?: boolean
+  isSeen?: boolean // the panel has said that it is stale
   isAsking?: boolean
   isMarked?: boolean // drawn as not saved yet
   isUnkept?: boolean // the store refused the last write, so memory holds the only copy
@@ -91,14 +92,14 @@ export async function draftOf($: EngineInterface, cfg: Config, key: string): Pro
 let sending: Draft | undefined // the one being saved
 
 // Before a box is opened: what is stored wins, so another session's edit and a newer file are seen. A draft that is being
-// saved, waits for an answer or could not be stored stays, or that would be lost.
+// saved, waits for an answer, could not be stored or is stale without the person knowing stays, or that would be lost.
 export async function reopen($: EngineInterface, key: string): Promise<void> {
   const d = drafts.get(key)
   if (!d) return
   if (d.timer || d.isUnkept) await keepDraft($, key, d)
   await d.busy
   d.isAsking = false
-  if (d !== sending && !d.theirs && !d.isUnkept) drafts.delete(key)
+  if (d !== sending && !d.theirs && !d.isUnkept && (!d.isStale || d.isSeen)) drafts.delete(key)
 }
 
 export async function storedEdits($: EngineInterface): Promise<string[]> {
@@ -193,6 +194,10 @@ async function run($: EngineInterface, cfg: Config, key: string, d: Draft, isDel
   const sent = d.edit
   const name = slug(sent.fields.name) || fieldsOf(sent.path, sent.raw).name
   const root = cfg.repo ? await repoRoot($) : undefined
+  if (!root && sent.path.startsWith(await repoRoot($).catch(() => '\0'))) {
+    d.why = 'this prompt belongs to a repository that is no longer set. Copy its text into a new one.'
+    return 'kept'
+  }
   const file = newPromptFile(sent.fields).fileName
   const path = sent.path || `${(root ? root + cfg.folder : cfg.localDir).replace(/\/+$/, '')}/${file}`
   const text = isDelete ? null : textOf(sent)
@@ -210,11 +215,12 @@ async function run($: EngineInterface, cfg: Config, key: string, d: Draft, isDel
     return 'kept'
   }
   d.theirs = undefined // answered: this save landed
-  const synced = isRepo ? await sync($, cfg, true) : await rebuildIndex($, cfg)
+  // Nothing from here on may fail the save: the text is where it belongs.
+  const synced = await (isRepo ? sync($, cfg, true) : rebuildIndex($, cfg)).catch(x => ({ error: message(x), isBusy: false }))
   $.ui.toast(`${isDelete ? 'Deleted' : 'Saved'} ${name}.${synced?.isBusy || synced?.error ? ' Press Sync to see it in the list.' : ''}`)
   if (sent.clip && !d.isStale) {
     // Edited since, the clipping holds text the prompt doesn't, so it stays.
-    await removeClip($, sent.clip.id, sent.clip.version)
+    await removeClip($, sent.clip.id, sent.clip.version).catch(x => $.ui.toast(`The clipping it came from could not be removed: ${clean(message(x))}`))
     await refreshClips($)
   }
   const isTypedOn = d.edit !== sent && textOf(d.edit) !== text // while the save ran
@@ -274,7 +280,7 @@ export async function takeTheirs($: EngineInterface, key: string, d: Draft): Pro
 
 // ---- Clippings ----
 
-export type ClipBox = Kept & { text: string; saved: string; version: number; isStale?: boolean; isAsking?: boolean; isUnkept?: boolean }
+export type ClipBox = Kept & { text: string; saved: string; version: number; isStale?: boolean; isSeen?: boolean; isAsking?: boolean; isUnkept?: boolean }
 const clipBoxes = new Map<string, ClipBox>()
 
 export async function clipBox($: EngineInterface, id: string): Promise<ClipBox | undefined> {
@@ -305,7 +311,7 @@ export async function reopenClip($: EngineInterface, id: string): Promise<void> 
   const b = clipBoxes.get(id)
   if (b?.timer || b?.isUnkept) await saveClip($, id, b)
   await b?.busy
-  if (b?.isUnkept) b.isAsking = false
+  if (b && (b.isUnkept || (b.isStale && !b.isSeen))) b.isAsking = false
   else clipBoxes.delete(id)
 }
 export function typedClip($: EngineInterface, id: string, b: ClipBox, text: string): void {
@@ -357,6 +363,7 @@ async function writeNewClip($: EngineInterface, b: NewClip): Promise<void> {
       else if (!b.isTold) $.ui.toast('Another session is using this box, so your text is not stored yet. Press Keep to store it.')
       b.isTold = !set.isSet
     } else if (b.version > 0 && (await $.store.delete(CLIP, { ifVersion: b.version })).isDeleted) b.version = 0
+    if (!b.text) b.isTold = false
   } catch (x) { $.ui.toast(`Your text could not be kept: ${clean(message(x))}`) }
 }
 export function typedNewClip($: EngineInterface, b: NewClip, text: string): void {

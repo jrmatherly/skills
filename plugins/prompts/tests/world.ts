@@ -60,10 +60,15 @@ export function world(on: On, files: Record<string, string>, fill: PromptFillRes
   let isPlaced = true
   const opens: unknown[] = []
   on('ui.open', ($, e) => { opens.push(e); return { value: isPlaced ? { isPlaced } : { isPlaced, reason: 'no-surface' } } as never })
-  on('prompt.fill', ($, e) => { fills.push(e); return fill })
+  on('prompt.fill', ($, e) => {
+    fills.push(e)
+    if (fill.isFilled && e.mode === 'replace') box = e.text
+    return fill
+  })
   const submits: PromptSubmitInput[] = []
+  let drop: string | undefined // why another hook refuses a submit
   let isHeld = false // a submit that never answers, as one waiting for idle while a turn runs
-  on('prompt.submit', ($, e) => { submitted.push(e.text); submits.push(e); return isHeld ? new Promise<never>(() => {}) : { text: e.text } })
+  on('prompt.submit', ($, e) => { submitted.push(e.text); submits.push(e); return isHeld ? new Promise<never>(() => {}) : drop ? { drop } : { text: e.text } })
   on('ui.toast', ($, e) => { toasts.push(e.text ?? ''); return { value: undefined } })
   const closed: string[] = []
   on('ui.close', ($, e) => { closed.push(e.id); return { value: undefined } })
@@ -76,7 +81,7 @@ export function world(on: On, files: Record<string, string>, fill: PromptFillRes
   })
   on('prompt.change', ($, e) => { box = e.text; return { text: e.text } })
   on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
-  return { store, opens, unplace: () => { isPlaced = false }, files, copied, clock, fills, toasts, specs, submitted, submitEvents: submits, submits: () => submitted.length, closed, hold: () => { isHeld = true }, box: () => box, setBox: (t: string) => { box = t }, rewrite: (r: PromptEditResult) => { rewrite = r } }
+  return { store, opens, unplace: () => { isPlaced = false }, files, copied, clock, fills, toasts, specs, submitted, submitEvents: submits, submits: () => submitted.length, closed, hold: () => { isHeld = true }, refuse: (why: string) => { drop = why }, box: () => box, setBox: (t: string) => { box = t }, rewrite: (r: PromptEditResult) => { rewrite = r } }
 }
 
 // The kit raises prompt.edit and prompt.change, but Engine's types lack them.

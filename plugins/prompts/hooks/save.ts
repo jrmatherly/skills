@@ -71,7 +71,7 @@ async function commitOn($: Git, opts: RepoOpts, tip: string, change: Change, isN
     if (change.text === null) await $.fs.remove(`${dir}/${change.path}`)
     else if (isNew) {
       // git tells Review.md from review.md, and most Macs don't
-      if (!(await $.fs.write(`${dir}/${change.path}`, change.text, { ifVersion: 0 })).isSet) throw new Error(`${change.path} already exists, with other capitals. Pick another name.`)
+      if (!(await $.fs.write(`${dir}/${change.path}`, change.text, { ifVersion: 0 })).isSet) throw new Error(`${change.path} already exists, with other capitals. Pick another name, or press Sync and edit that one.`)
     } else await $.fs.write(`${dir}/${change.path}`, change.text)
     await git($, dir, ['add', '-A', '--', change.path])
     await git($, dir, ['commit', '-m', change.subject, '--', change.path], 120_000) // signing can wait for a person

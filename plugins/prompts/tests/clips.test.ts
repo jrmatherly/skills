@@ -72,3 +72,27 @@ test('clipTitle drops control characters and blank lines', () => {
   expect(clipTitle('\u0007\nnext')).toBe('next')
   expect(clipTitle('x'.repeat(80))).toHaveLength(60)
 })
+
+test('a migration whose write fails leaves the scratchpad prompt', async () => {
+  for (const taken of [{}, { 'clip:named-draft': { text: 'edited', name: 'draft', project: '', createdAt: 1 } }]) {
+    const store = fakeStore({ 'scratch:draft': 'old', ...taken })
+    const { set } = store
+    store.set = (async (key: string, value: unknown, o: { ifVersion: number }) => {
+      if (o.ifVersion === 0 && !(await store.keys()).includes(key)) throw new Error('store is full')
+      return set(key, value, o)
+    }) as typeof set
+    await expect(migrateScratch({ store }, 5)).rejects.toThrow('store is full')
+    expect(await store.get('scratch:draft')).toBe('old')
+  }
+})
+
+test('a third text of one scratchpad name is kept too', async () => {
+  const store = fakeStore({ 'scratch:draft': 'A' })
+  await migrateScratch({ store }, 1)
+  await store.set('scratch:draft', 'B')
+  await migrateScratch({ store }, 2)
+  await store.set('scratch:draft', 'C')
+  await migrateScratch({ store }, 3)
+  expect((await listClips({ store })).map(c => c.text).sort()).toEqual(['A', 'B', 'C'])
+  expect((await store.keys()).filter(k => k.startsWith('scratch:'))).toEqual([])
+})

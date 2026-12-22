@@ -188,3 +188,23 @@ test('openFromFolder reads again when the file is written meanwhile', async () =
   expect(await openFromFolder($, '/p/a.md')).toEqual({ raw: 'two', base: 2 })
   expect(await openFromFolder($, '/p/none.md')).toEqual({ error: expect.stringContaining('ENOENT') })
 })
+
+test('a new prompt whose name differs only in capitals from a file overwrites nothing', async () => {
+  const r = remote({ blobs: { tip1: null } })
+  const conditions: unknown[] = []
+  // The worktree of a case-insensitive disk: the path git doesn't know is there.
+  r.$.fs.write = (async (_p: string, _t: string, o?: { ifVersion: number }) => { conditions.push(o); return o ? { isSet: false, version: 1 } : undefined }) as never
+  expect(await saveToRepo(r.$, opts, { ...change, base: null })).toEqual({ error: expect.stringContaining('other capitals') })
+  expect(conditions).toEqual([{ ifVersion: 0 }])
+  expect(r.commits()).toBe(0)
+})
+
+test('a push refused again on the moved tip is not tried a third time', async () => {
+  const r = remote({ tips: ['tip1', 'tip2', 'tip3', 'tip4'], blobs: { tip2: 'blob1', tip3: 'blob1', tip4: 'blob1' }, answer: argv => (argv.includes('push') ? { exitCode: 1, stderr: 'rejected' } : {}) })
+  expect(await saveToRepo(r.$, opts, change)).toEqual({ error: 'git push failed (1): rejected' })
+  expect(r.commits()).toBe(2)
+})
+
+test('a local file that is not UTF-8 is not opened for editing', async () => {
+  expect(await openFromFolder(folder({ '/p/a.md': { text: 'caf\uFFFD', version: 1 } }), '/p/a.md')).toEqual({ error: expect.stringContaining('UTF-8') })
+})

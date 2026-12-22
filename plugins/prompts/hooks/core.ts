@@ -2,7 +2,7 @@ import { atom, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, PromptFilled, PromptSubmitArgs } from 'claude-code'
 import { addClip, asEntry, type Clip, listClips } from './clips'
 import { expand, find, merge } from './expand'
-import { message, readLibrary, slug, type PromptEntry } from './library'
+import { clean, message, readLibrary, slug, type PromptEntry } from './library'
 import { listSnippets, snippetBody } from './snippetslab'
 import { syncRepo, type SyncResult, type SyncStatus } from './sync'
 import { countUse, mostUsed } from './uses'
@@ -84,8 +84,10 @@ let clipGeneration = 0
 export async function refreshClips($: EngineInterface): Promise<void> {
   const mine = ++clipGeneration
   const errors: string[] = []
-  const clips = await listClips($).catch((x): Clip[] => { errors.push(`clippings: ${message(x)}`); return [] })
+  const clips = await listClips($).catch((x): Clip[] => { errors.push(`clippings: ${message(x)}`); return index.clips })
   if (mine !== clipGeneration) return
+  const [error] = errors
+  if (error && !index.errors.includes(error)) $.ui.toast(clean(error))
   const named = clips.flatMap(c => asEntry(c) ?? []).sort((a, b) => (a.name < b.name ? -1 : 1))
   index = { ...merge([named, lists.library, lists.snippets]), errors: [...errors, ...lists.errors], clips }
   await refreshBand($)
@@ -179,7 +181,11 @@ export const matching = (q: string) => {
 
 // Not awaited: submit waits for idle, past a hook's 10 s budget while a turn runs (measured).
 export function fire($: EngineInterface, name: string, args: PromptSubmitArgs): void {
-  const fail = (why: string) => $.ui.toast(`send ${name}: ${why}`)
+  // The panel has closed by now, so the text, with what was typed for $ARGUMENTS, would be gone.
+  const fail = async (why: string) => {
+    const error = args.text ? await keepText($, args.text).catch(message) : undefined
+    $.ui.toast(`send ${name}: ${why}${error ? '' : '. The text is in Clippings.'}`)
+  }
   void $.prompt.submit(args).then(r => { if (r.drop) fail(r.drop) }, x => fail(message(x)))
 }
 
@@ -192,12 +198,22 @@ export async function fillBox($: EngineInterface, text: string): Promise<PromptF
   return filled
 }
 
+// The box folds the middle of a long fill a moment after it (measured), so what is still visible is compared.
+function isLastFill(held: string): boolean {
+  if (held === lastFill) return true
+  const [marker, at] = [held.match(FOLDED)?.[0] ?? '', held.search(FOLDED)]
+  if (!marker.startsWith('[...Truncated text')) return false
+  const [head, tail] = [held.slice(0, at).trimEnd(), held.slice(at + marker.length).trimStart()]
+  return head !== '' && tail !== '' && lastFill.startsWith(head) && lastFill.endsWith(tail)
+}
+
 const IMAGE = /\[Image #\d+\]/
 
 // Keeps what a fill would replace. False when it can't be kept, and then nothing may be filled.
 export async function keepBox($: EngineInterface, text: string): Promise<boolean> {
   const held = (await $.prompt.read()).text
-  if (!held.trim() || held === lastFill || held === text || index.clips.some(c => c.text === held)) return true
+  if (!held.trim() || isLastFill(held) || held === text) return true
+  if ((await listClips($).catch(() => [])).some(c => c.text === held)) return true // kept already; the store, since another session may have deleted it
   const marker = (held.match(FOLDED) ?? held.match(IMAGE))?.[0]
   if (marker) {
     $.ui.toast(`Not filled: the prompt box holds ${marker}, which can't be kept as a clipping. Send it or clear it first.`)

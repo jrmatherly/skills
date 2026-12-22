@@ -238,7 +238,12 @@ export function registerPanel(on: On, cfg: Config): void {
       const { id } = open
       const box = await clipBox($, id)
       const clip = clipOf(id)
-      if (!box || !clip) return page('Clipping', <Text>This clipping was deleted.</Text>)
+      if (box?.isStale) box.isSeen = true
+      if (!box || !clip) {
+        const typed = box && box.text !== box.saved ? box.text : undefined
+        return page('Clipping', <Text>This clipping was deleted.</Text>,
+          typed && <Text>{cleanLines(typed)}</Text>, typed && bar(<Button key="copy" onPress={() => copy($, typed)}>Copy</Button>))
+      }
       const isFixed = hasControl(box.saved)
       const toPrompt = async () => {
         await saveClip($, id, box)
@@ -277,6 +282,7 @@ export function registerPanel(on: On, cfg: Config): void {
       }
       const d = await draftOf($, cfg, key)
       if ('error' in d) return page(entry?.name ?? 'Prompt', <Text>{clean(d.error)}</Text>)
+      if (d.isStale) d.isSeen = true
       const { fields } = d.edit
       if (isReadOnly(d.edit)) return fixed(entry?.name ?? fields.name, fields.body, 'This prompt holds control characters, so it can only be changed outside Claude Code.')
       const done = {
@@ -299,7 +305,7 @@ export function registerPanel(on: On, cfg: Config): void {
             onSubmit={async v => {
               typed($, key, d, { [name]: lines > 1 ? given(v, d.edit.fields[name]) : v })
               await keepDraft($, key, d)
-              if (!d.isStale) $.ui.toast('Draft kept. Press Save to publish it.')
+              if (!d.isStale && !d.isUnkept) $.ui.toast('Draft kept. Press Save to publish it.')
             }} />
         </Box>
       )
@@ -311,7 +317,7 @@ export function registerPanel(on: On, cfg: Config): void {
         field('name', 'Name', 1),
         field('description', 'Description', 1),
         field('body', 'Prompt', tall(isDirty(d.edit) ? 13 : 11)),
-        d.theirs && conflict(d, where),
+        busy === null && d.theirs && conflict(d, where), // its buttons can do nothing while another save runs
         d.why && <Text color="error">{d.why}</Text>,
         busy !== null ? <Text>{SAVING}</Text>
           : d.isAsking ? ask(fields.name, d, () => start(true))

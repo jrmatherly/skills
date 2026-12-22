@@ -137,7 +137,7 @@ A prompt's own name wins over another prompt's alias.
 | Command | What it does |
 | --- | --- |
 | `/p` | Opens the panel |
-| `/p <name> [text]` | Replaces the contents of the prompt box with the expanded prompt. You read it, edit it, and send it yourself. Text typed there while the command waited is kept as a clipping first |
+| `/p <name> [text]` | Replaces the contents of the prompt box with the expanded prompt. You read it, edit it, and send it yourself. Text typed there while the command waited is kept as a clipping first. Over a folded paste, an image or more than 64 KiB, nothing is filled |
 | `/p send <name> [text]` | Sends the expanded prompt as your own prompt, without showing it first. If a turn is running, the prompt is sent when the session is idle. A prompt that starts with a slash command is filled into the box instead, for you to press Enter |
 | `/p save <name> [text]` | Saves `text` as the clipping `<name>`. With no `text`, saves your draft (see [Save a draft](#save-a-draft)) |
 | `/p rm <name>` | Removes the clipping `<name>` |
@@ -185,14 +185,14 @@ The plugin adds one row of buttons above the prompt box: **Prompts**, **Clipping
 - **Use** puts the prompt in the prompt box and closes the panel. A prompt with `$ARGUMENTS` first asks for the text to add and shows the result when you pause.
 - **Open** shows the prompt for [editing](#edit-a-prompt). A clipping opens as a clipping, and a SnippetsLab prompt, or one with control characters, is read only. A file that is not UTF-8 text can't be opened.
 - **New prompt** starts one. It is saved as `<name>.md` in `folder` of your repository, or in `local_dir` when no `repo` is set. It isn't there when neither is set. A name that is empty, already used, a `/p` subcommand or `readme` is refused.
-- **Send** is inside an open library prompt, and next to the text box of a prompt that takes `$ARGUMENTS`. For any other, use `/p send <name>`.
+- **Send** is inside an open library prompt, and next to the text box of a prompt that takes `$ARGUMENTS`. For any other, use `/p send <name>`. If a send is refused, a pop-up says why and the text is kept in Clippings.
 - **Sync** does what `/p sync` does.
 
 **Clippings** has a box to paste or type into. **Keep** saves it as a clipping: no name needed. Each clipping has **Insert**, which puts its text at the cursor in the prompt box, **Copy**, and **Open**. An open clipping saves as you type, and can be pinned to the top, turned into a prompt, or deleted.
 
 **Save from the chat.** In Desktop, select text in the conversation, right-click, and choose **Save to clippings**. On a code block with nothing selected, it saves the whole block.
 
-**Use never loses what is in the prompt box.** Text you had typed there is kept as a clipping first, and a pop-up says so. When the box holds a folded paste or an image, which the plugin can't read, or more than 64 KiB, nothing is filled and the pop-up says why.
+**Use never loses what is in the prompt box.** Text you had typed there is kept as a clipping first, and a pop-up says so. Text that is already a clipping isn't kept twice. When the box holds a folded paste or an image, which the plugin can't read, or more than 64 KiB, nothing is filled and the pop-up says why.
 
 - In the terminal, the panel says how to reach it with the keyboard when it doesn't have it, and Esc closes it. In Desktop the panel is a tab: close it with the tab's ×.
 - In a box of several lines, Enter presses the button next to the box. Shift+Enter adds a line in Desktop.
@@ -238,7 +238,7 @@ What counts as a draft:
 - A prompt recalled with the up arrow, a fill from a plugin, and a cleared box leave the remembered draft as it was, unless you then edit it or clear it with Ctrl+U or Ctrl+W.
 - Clearing a draft with backspace, Ctrl+W or Ctrl+U, a line at a time, keeps the whole draft.
 
-The plugin keeps this remembered draft in memory only, and it is gone when the session ends. Text in the prompt box is written to disk only when you save it, or when **Use** keeps it as a clipping.
+The plugin keeps this remembered draft in memory only, and it is gone when the session ends. Text in the prompt box is written to disk only when you save it, or when **Use**, `/p <name>` or a `/p send` that fills the box keeps it as a clipping.
 
 ### Desktop and terminal
 
