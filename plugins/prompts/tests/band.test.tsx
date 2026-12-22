@@ -60,7 +60,7 @@ test('a narrow band and long names show fewer buttons', { options: LOCAL }, asyn
   const long = 'a-name-that-takes-far-too-much-room-in-a-row-of-buttons'
   const w = world(on, { ...FILES(), [`/prompts/${long}.md`]: 'x' }, undefined, undefined, { [`use:${long}`]: 2, 'use:plan': 1 })
   await begin($, w)
-  for (const [bodyColumns, expected] of [[79, []], [80, ['plan']], [120, [long, 'plan']]] as const) {
+  for (const [bodyColumns, expected] of [[41, []], [42, ['plan']], [79, ['plan']], [120, [long, 'plan']]] as const) {
     const ui = await row($, { bodyColumns })
     expect((await labels(ui)).slice(2)).toEqual([...expected])
     await ui.unmount()
