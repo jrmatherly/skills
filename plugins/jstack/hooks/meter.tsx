@@ -278,10 +278,7 @@ export function registerMeter(on: On): void {
     const ponytail = m.commands.includes(PONYTAIL)
     const [active, hindsight, below] = await Promise.all([ponytail && m.levelPath ? readLevel($, m.levelPath) : null, m.memoryConfig ? readMemory($, m.memoryConfig) : null, next(e)])
     const memory = m.memoryConfig ? await memoryState($, hindsight) : null
-    const elements = $.ui.resolve(e)
-    const { Box, Text, Button } = elements
-    // Mobile's table has no Select, so the menus are left out there
-    const Select = 'Select' in elements ? elements.Select : null
+    const { Box, Text, Button, Select } = $.ui.resolve(e)
     const tiles: { key: string; label: string; value: string; sub?: string; color?: 'error' | 'warning'; isDim?: boolean }[] = [
       { key: 'cost', label: 'cost', value: m.costUsd === null ? 'n/a' : `$${m.costUsd.toFixed(2)}`, isDim: m.costUsd === null },
       { key: 'tokens', label: 'tokens', value: `${short(m.tokens.input + m.tokens.cacheWrite)} in · ${short(m.tokens.output)} out`, sub: `${short(m.tokens.cacheRead)} cached` },
@@ -311,10 +308,10 @@ export function registerMeter(on: On): void {
           ) : (
             <Text key="context" tabular color={contextColor(m.contextPercent)}>{`context ${Math.round(m.contextPercent)}%`}</Text>
           )}
-          {Select && ponytail ? (
+          {ponytail ? (
             <Select key="level" label="Level" options={LEVELS.map(l => ({ value: l, label: l }))} value={active ?? 'off'} onSelect={l => $.command.run({ command: PONYTAIL, args: l })} />
           ) : null}
-          {Select && actions.length > 0 ? (
+          {actions.length > 0 ? (
             // value stays '' so the control reads as a menu; picking '…' does nothing
             <Select key="actions" label="Actions" options={[{ value: '', label: '…' }, ...actions]} value="" onSelect={v => actions.find(a => a.value === v)?.run()} />
           ) : null}

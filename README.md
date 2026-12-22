@@ -36,15 +36,16 @@ jstack also ships a mod (a hooks module) that draws a band above the prompt. The
 - with More on, stat tiles for the cost, tokens (in, out and cached apart), turns, agent time, and the 5h and 7d quota with reset times
 - a separate row counting running and finished subagents, which expands to one line per agent (type and model)
 
-The step list is kept with the conversation, so a resume, a fork and a rewind bring it back, `/clear` starts without it, and after a compaction the mod restates it to the model. The More and agents choices persist through `$.store`. The mobile app has no Select, so it gets no menus. The mod needs Claude Code 2.1.299 or later (`Text tabular`) and was tested on 2.1.325.
+The step list is kept with the conversation, so a resume, a fork and a rewind bring it back, `/clear` starts without it, and after a compaction the mod restates it to the model. The More and agents choices persist through `$.store`. The mod needs Claude Code 2.1.333 or later (`$.state` values kept with the conversation) and was tested on 2.1.354.
 
-What the mod touches: the only processes it starts are `pnpm check` and macOS `open` on Ponytail's board page, each on a pick. The only files it reads are Ponytail's `.ponytail-active` level flag and the session folder's `package.json`. It makes no network or model calls, and its private tool `mcp__jstack__step` costs no model call. `claude plugin validate plugins/jstack` lists what it can reach:
+What the mod touches:
 
-```text
-calls: $.command.list, $.command.run, $.env.get, $.fs.exists, $.fs.read,
-$.process.run, $.session.cwd, $.session.id, $.session.usage, $.state.get,
-$.state.set, $.store.get, $.store.set, $.tool.register, $.ui.resolve, $.ui.toast
-```
+- **Processes**, each started by a pick or a press: `pnpm check`; macOS `open` on Ponytail's board page and on the memory dashboard; and `uvx` or `uv`, which starts Hindsight's local dashboard.
+- **Files it reads:** Ponytail's `.ponytail-active` level flag, the session folder's `package.json`, Hindsight's `~/.hindsight/coding-agent.json`, and the dashboard's recorded port.
+- **Network:** when Hindsight's config exists, `/health` on the address it names (this machine, or your own server), at most once in 30 seconds while it answers and once in 5 while it doesn't. While it starts the dashboard, it also asks the dashboard's `/api/health` on this machine. No key is sent.
+- **Models:** none. Its private tool `mcp__jstack__step` costs no model call.
+
+`claude plugin validate plugins/jstack` lists every call it can make.
 
 ### resume
 
