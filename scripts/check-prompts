@@ -9,8 +9,8 @@ bad() { echo "$*" >&2; fail=1; }
 
 "$root/scripts/check-mod" "$dir" || fail=1
 # Every /p subcommand, read from RESERVED, has a `/p <name>` line in both docs
-names=$(sed -n "s/^const RESERVED = \[\(.*\)\]/\1/p" "$dir/hooks/register.tsx" | tr -d "',")
-[ -n "$names" ] || bad "$dir/hooks/register.tsx: no RESERVED list found"
+names=$(sed -n "s/^export const RESERVED = \[\(.*\)\]/\1/p" "$dir/hooks/core.ts" | tr -d "',")
+[ -n "$names" ] || bad "$dir/hooks/core.ts: no RESERVED list found"
 for n in $names; do
   for doc in README.md CHEATSHEET.md; do
     grep -q "/p $n\b" "$dir/$doc" || bad "$dir/$doc: no /p $n, a /p subcommand"

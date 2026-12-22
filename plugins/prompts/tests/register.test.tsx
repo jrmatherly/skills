@@ -1,7 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On, PromptChangeInput, PromptEditInput, PromptEditResult, PromptFillInput, PromptFillResult, PromptSubmitInput } from 'claude-code'
-import { fillReply, isDraft, pickNotice, refreshHours, remember, sendArgs } from '../hooks/register'
+import { fillReply, isDraft, pickNotice, refreshHours, sendArgs } from '../hooks/core'
+import { remember } from '../hooks/register'
 
 const REPO = 'https://example.com/prompts.git'
 
