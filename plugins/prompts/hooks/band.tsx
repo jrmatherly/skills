@@ -23,7 +23,11 @@ export function registerBand(on: On, cfg: Config): void {
     const { Box, Button } = $.ui.resolve(e)
     const { clips, top } = await read($, band)
     let room = e.props.bodyColumns < MIN_COLUMNS ? 0 : e.props.bodyColumns - FIXED
-    const fits = top.filter(t => (room -= t.name.length + 6) >= 0)
+    const fits = top.filter(t => {
+      const isFit = t.name.length + 6 <= room
+      if (isFit) room -= t.name.length + 6
+      return isFit
+    })
     return (
       <Box flexDirection="row" gap={1}>
         <Button key="prompts" onPress={async () => { await openPanel($, cfg, 'prompts') }}>Prompts</Button>

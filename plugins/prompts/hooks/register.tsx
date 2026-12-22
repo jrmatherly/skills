@@ -1,7 +1,7 @@
 import type { EngineInterface, PromptEditInput, PromptOrigin, Register } from 'claude-code'
 import { registerBand } from './band'
 import { migrateScratch, namedId, removeClip, saveNamed } from './clips'
-import { bodyOf, config, type Config, counted, fillBox, filledCommand, fillReply, fire, FOLDED, index, isCommand, isDraft, project, rebuildIndex, refreshClips, RESERVED, resolve, rows, sendArgs, sync } from './core'
+import { bodyOf, config, type Config, counted, fillBox, filledCommand, fillReply, fire, FOLDED, index, isCommand, isDraft, keepBox, project, rebuildIndex, refreshClips, RESERVED, resolve, rows, sendArgs, sync } from './core'
 import { expand, find, findTriggers, replaceTriggers } from './expand'
 import { message, slug, type PromptEntry } from './library'
 import { openPanel, registerPanel, resetPanel } from './panel'
@@ -27,6 +27,8 @@ const OWN = new Set<PromptOrigin['kind'] | undefined>([undefined, 'composer', 'b
 // Only a send from this box ends the draft; a scheduled, SDK or bridge turn didn't come from it.
 const FROM_BOX = new Set<PromptOrigin['kind'] | undefined>([undefined, 'composer', 'unclassified'])
 
+// In Desktop a /p sent mid-turn runs when the turn ends, over whatever was typed since.
+const HELD = 'Not filled: the prompt box holds text that could not be kept.'
 const README = 'https://github.com/jrmatherly/skills/tree/main/plugins/prompts'
 const SETUP = 'To add your prompts, run /plugin configure prompts@jrmatherly-skills, set repo or local_dir, then start a new session.'
 const setupHint = (cfg: Config) => (cfg.repo || cfg.localDir || cfg.snippetslabFolder ? [] : [SETUP])
@@ -139,6 +141,7 @@ export const register: Register = (on, options) => {
         const found = await resolve($, cfg, name, text)
         if ('error' in found) return shown(found.error)
         if (isCommand(found.expansion)) {
+          if (!(await keepBox($, found.expansion))) return shown(HELD)
           const filled = await fillBox($, found.expansion)
           if (filled.isFilled) counted($, found.entry.name)
           return shown(filled.isFilled ? filledCommand(found.entry.name) : fillReply(filled, found.entry.name, found.expansion))
@@ -150,6 +153,7 @@ export const register: Register = (on, options) => {
     }
     const found = await resolve($, cfg, sub, rest)
     if ('error' in found) return shown(found.error)
+    if (!(await keepBox($, found.expansion))) return shown(HELD)
     const filled = await fillBox($, found.expansion)
     if (filled.isFilled) counted($, found.entry.name)
     return shown(fillReply(filled, found.entry.name, found.expansion))

@@ -34,7 +34,9 @@ The buttons above the prompt box open it, even while Claude is working. Your mos
 - **Prompts**: type to filter, and Enter uses the first row. **Use** fills the prompt box, after asking for the text when the prompt takes one. **Open** edits the prompt.
 - **Save** in an open prompt commits and pushes it, or writes the file in a local folder. Enter only keeps the draft.
 - **Clippings**: paste or type, then **Keep**. **Insert** puts one at the cursor. In Desktop, select text in the chat and right-click for **Save to clippings**.
-- What was in the prompt box when you press **Use** is kept in Clippings.
+- What was in the prompt box when you press **Use** is kept in Clippings. If the box holds a folded paste, an image or more than 64 KiB, nothing is filled.
+- **New prompt** adds one to your repository or local folder.
+- If a prompt changed elsewhere, **Save** shows both versions: **Keep mine** or **Use theirs**.
 - In the terminal, Esc closes the panel. In Desktop, close the tab with its ×.
 
 ## Save a draft

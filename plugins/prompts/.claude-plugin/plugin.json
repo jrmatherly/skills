@@ -8,10 +8,10 @@
   "license": "MIT",
   "userConfig": {
     "repo": { "type": "string", "title": "Repository", "description": "Git URL (https or ssh) of the prompt repository; empty for none", "default": "" },
-    "branch": { "type": "string", "title": "Branch", "description": "Branch of the repository to read", "default": "main" },
+    "branch": { "type": "string", "title": "Branch", "description": "Branch of the repository to read, and to push saved prompts to", "default": "main" },
     "folder": { "type": "string", "title": "Folder", "description": "Folder inside the repository that holds the prompts; empty for the root", "default": "" },
-    "local_dir": { "type": "directory", "title": "Local folder", "description": "A local folder of prompts, read in place; empty for none", "default": "" },
+    "local_dir": { "type": "directory", "title": "Local folder", "description": "A local folder of prompts, read and edited in place; empty for none", "default": "" },
     "snippetslab_folder": { "type": "string", "title": "SnippetsLab folder", "description": "SnippetsLab folder whose snippets are prompts; empty turns SnippetsLab off", "default": "" },
-    "refresh_hours": { "type": "number", "title": "Refresh hours", "description": "Hours between repository pulls; 0 pulls only on /p sync", "default": 6, "min": 0 }
+    "refresh_hours": { "type": "number", "title": "Refresh hours", "description": "Hours between repository pulls; 0 pulls only when you sync or save", "default": 6, "min": 0 }
   }
 }

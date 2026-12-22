@@ -22,7 +22,7 @@ export async function syncRepo(
     prev = ((await $.store.get('sync')) ?? {}) as SyncStatus
     if (!opts.repo) return prev
     const now = await $.clock.now()
-    // refreshHours 0: pull only on /p sync (force) or when repo or branch changed
+    // refreshHours 0: pull only when forced (a sync or a save) or when repo or branch changed
     const isFresh = prev.lastSync !== undefined && prev.repo === opts.repo && prev.branch === opts.branch && (opts.refreshHours === 0 || now - prev.lastSync < opts.refreshHours * 3600_000)
     if (isFresh && !opts.force) return prev
 

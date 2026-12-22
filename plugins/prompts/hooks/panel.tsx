@@ -294,7 +294,7 @@ export function registerPanel(on: On, cfg: Config): void {
       const field = (name: keyof PromptFields, label: string, lines: number) => (
         <Box flexDirection="column">
           <Text>{label}</Text>
-          <Input key={`${name}:${key}:${d.rev}`} {...(name === 'body' && { autoFocus: true as const })} rows={lines} value={lines > 1 ? cleanLines(fields[name]) : clean(fields[name])}
+          <Input key={`${name}:${key}:${d.rev}`} {...(name === 'body' && { autoFocus: true as const })} rows={lines} value={lines > 1 ? cleanLines(fields[name]) : fields[name].replace(/[\s\p{Cc}]/gu, ' ')}
             submitLabel="Keep draft" onInput={v => typed($, key, d, { [name]: v })}
             onSubmit={async v => {
               typed($, key, d, { [name]: lines > 1 ? given(v, d.edit.fields[name]) : v })
@@ -303,7 +303,7 @@ export function registerPanel(on: On, cfg: Config): void {
             }} />
         </Box>
       )
-      const where = cfg.repo && (open.view === 'new' || !cfg.localDir || !d.edit.path.startsWith(cfg.localDir)) ? 'on GitHub' : 'on disk'
+      const where = cfg.repo && (open.view === 'new' || !cfg.localDir || !d.edit.path.startsWith(cfg.localDir)) ? (/github\.com/i.test(cfg.repo) ? 'on GitHub' : 'in the repository') : 'on disk'
       return page(open.view === 'new' ? 'New prompt' : entry?.name ?? fields.name,
         d.isStale && <Text color="warning">{STALE}</Text>,
         isDirty(d.edit) && !d.isStale && <Text dimColor>Not saved yet</Text>,
@@ -312,7 +312,7 @@ export function registerPanel(on: On, cfg: Config): void {
         field('description', 'Description', 1),
         field('body', 'Prompt', tall(isDirty(d.edit) ? 13 : 11)),
         d.theirs && conflict(d, where),
-        d.why && <Text color="error">{`Not saved: ${d.why}`}</Text>,
+        d.why && <Text color="error">{d.why}</Text>,
         busy !== null ? <Text>{SAVING}</Text>
           : d.isAsking ? ask(fields.name, d, () => start(true))
           : bar(

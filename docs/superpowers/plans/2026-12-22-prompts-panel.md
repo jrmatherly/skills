@@ -31,9 +31,9 @@ Measured on 2026-12-22. "Stream" means Desktop's own Claude Code build driven ov
 | F9 | A clipping kept in one session shows in another once the pane is opened again there | Terminal, two sessions |
 | F10 | **Commit and push alone loses edits.** When another machine pushed first, the push is refused, and the next sync resets the edit away | Two shallow clones and a bare repository. Fetching first fixes it, and comparing blobs catches the same prompt changed twice |
 | F11 | The plugin's copy of the owner's repository can push | `git push --dry-run` exited 0 |
-| F12 | The owner's commits are signed through 1Password (`commit.gpgsign=true`), so a save can wait for his approval | `git config` in the plugin's copy |
+| F12 | Commits can be signed by an agent that asks for approval, so a save can wait for a person | `git config` |
 | F13 | Desktop scrolls a pane as one piece, and closes it when the person switches session | anthropics/claude-code#118707 and #104903, open |
-| F14 | The owner names a prompt far more often than he opens the picker: 19 of 23 uses in Desktop since 2026-12-21. 11 of his 19 prompts take `$ARGUMENTS` | His session transcripts and his prompts repository |
+| F14 | A person names a prompt far more often than they open the picker, and many prompts take `$ARGUMENTS` | Use since the plugin shipped |
 | F15 | None of the shared shelf mods can edit, and each is tied to one project or session | Their source |
 | F16 | **A box redrawn from a delayed save wipes what was typed since** | Terminal, twice: `BBB`, typed one second after `AAA`, vanished when the first timer redrew |
 | F17 | **A press that awaits longer than 10 s is logged as a failed hook** (`ui.press did not answer within 10000ms`), although its work finishes. The test kit doesn't show it | Terminal, 14 s and 16 s processes |
@@ -88,6 +88,8 @@ The owner asked for this plan to be built from the recommendations he was shown,
 
 ## Files
 
+The signatures below are the plan's. Where the code differs, the code is current.
+
 | File in `plugins/prompts/` | Holds |
 | --- | --- |
 | `hooks/core.ts` (new) | The prompt index and the actions on it, moved out of `register.tsx` |
@@ -104,7 +106,7 @@ The owner asked for this plan to be built from the recommendations he was shown,
 
 ### Task 1: Try it in the Desktop window (gate)
 
-The trial is `2026-12-22-prompts-panel/trial/` beside this plan. It passes `claude plugin test` on 2.1.353 and 2.1.355. Its prompts are samples, it never touches git, and it doesn't replace `/p`.
+The trial was a throwaway mod with sample prompts. It never touched git and didn't replace `/p`. It is deleted.
 
 - [x] **Step 1: Load it.** In a Desktop Code tab session, load the `plugin-authoring` skill, then copy the trial to the mods folder the skill names, as `prompts-trial/`. It loads when the turn ends.
 - [x] **Step 2: The owner looks**, and the results go in a table here:
@@ -120,7 +122,7 @@ The trial is `2026-12-22-prompts-panel/trial/` beside this plan. It passes `clau
 | Type steadily in the tall box for ten seconds | Nothing typed disappears | Stop: find what redraws it | Pass |
 | Select text in a reply, right-click | **Save to clippings** keeps it | Leave the right-click row out of Task 6 | Pass, the whole selection |
 
-The copy he tried last had one **Save** and a new `key` after each **Keep** (F21, F22). The `trial/` folder here is the first version.
+The copy he tried last had one **Save** and a new `key` after each **Keep** (F21, F22).
 
 - [x] **Step 3: Stop for the owner's word.** Given 2026-12-22. Change this plan for anything he wants different. Then delete the mods folder copy and `~/.claude/plugins/store/prompts-trial_*.json`.
 
@@ -298,7 +300,7 @@ export function mostUsed($: Store, entries: PromptEntry[], n: number): Promise<P
 - **Clippings:** a 4-row box, `Paste or type anything. No name needed.`, whose own button reads `Keep` and which gets a new `key` after each one (F22), then one row per clipping: title, `<project>, <age>`, **Insert**, **Copy**, **Open**. Open gives a 12-row box whose own button reads `Save` and answers with the toast `Saved`, with **Insert**, **Copy**, **Pin** or **Unpin**, **Make it a prompt**, **Delete**.
 - **Changed elsewhere:** `This prompt changed on GitHub since you opened it. Your version is safe here and has not been sent.` with their text, **Keep mine**, **Use theirs**. Keep mine applies the edited fields to their file, so their other front matter stays. For a local folder: `changed on disk`.
 - **While saving:** `Saving… Approve the signature if your key asks for it.`
-- **In the terminal, while `e.props.isFocused` is false:** `Press Ctrl+X, then Tab, to type here.` (F4)
+- **In the terminal, while `e.props.isFocused` is false:** `To type here, run /p, or press Ctrl+X then Tab until this line goes away.` (F4, F25)
 
 **How text is kept (D7).** One module map holds the text of every open box, by key. `onInput` updates it at once, every draw and every button reads it, and only the store write waits, 400 ms after the last keystroke, with one timer per key. The keys are `clip:<id>`, `edit:<source>:<path>`, `edit:new` and `edit:clip` (the box for a new clipping). A stored edit holds its fields, its `base` and the version it was opened at, and both kinds are written with `ifVersion`. On a miss the panel keeps what was typed and says `Another session changed this. Copy your text, then open it again.` Opening a prompt that has a stored edit shows it, marked `Not saved yet`, with **Discard**.
 
@@ -367,9 +369,9 @@ test('right-click on neither adds no row', ...)
 - [x] **Step 2:** Run every step of `.github/workflows/check.yml` locally, then `/simplify` and `/code-review` on the branch.
 - [ ] **Step 3:** On the owner's go, open the pull request. (`docs/superpowers/plans/2026-12-22-prompts-panel/`, the trial, is deleted.)
 - [ ] **Step 4: On "merge it":** squash-merge, delete the branch, `claude plugin marketplace update jrmatherly-skills`, `claude plugin update prompts@jrmatherly-skills`. The owner restarts Claude Code.
-- [ ] **Step 5: Desktop, with the owner:** the band row in a new session and after the first message, a prompt used mid-turn, one real edit saved to his repository (does 1Password ask, and does the panel wait for it?), and a right-click clipping.
+- [ ] **Step 5: Desktop, with the owner:** the band row in a new session and after the first message, a prompt used mid-turn, text typed by hand and then **Use** (it must appear in Clippings), one real edit saved to his repository (does the signing agent ask, and does the panel wait for it?), and a right-click clipping.
 - [ ] **Step 6: Close both plans.** Move this one to `completed/` with an Outcome section. Close `2026-12-21-mods-refresh.md` too: tick Step 4, and record under Outcome that `immediate: true` does nothing in Desktop (F1), that the `steps:` keys are gone from jstack's store (0 on 2026-12-22), and that its five-row Desktop check was replaced by this plan. Its leftover copies go: `~/.cache/jstack/` and `jstack/types/`.
-- [ ] **Step 7:** Tell the owner what this changes elsewhere: the table in his prompts repository's README goes stale when he adds or renames a prompt in the panel, and his own clone of it needs a pull after a save. His cross-repository notes need the new coupling: the plugin now writes to that repository.
+- [ ] **Step 7:** Tell the owner what this changes elsewhere: the table in his prompts repository's README goes stale when he adds or renames a prompt in the panel, and his own clone of it needs a pull after a save.
 
 ## How to run it
 

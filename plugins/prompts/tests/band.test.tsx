@@ -58,9 +58,9 @@ test('a used prompt joins the row', { options: LOCAL }, async ($, on) => {
 
 test('a narrow band and long names show fewer buttons', { options: LOCAL }, async ($, on) => {
   const long = 'a-name-that-takes-far-too-much-room-in-a-row-of-buttons'
-  const w = world(on, { ...FILES(), [`/prompts/${long}.md`]: 'x' }, undefined, undefined, { 'use:plan': 2, [`use:${long}`]: 1 })
+  const w = world(on, { ...FILES(), [`/prompts/${long}.md`]: 'x' }, undefined, undefined, { [`use:${long}`]: 2, 'use:plan': 1 })
   await begin($, w)
-  for (const [bodyColumns, expected] of [[79, []], [80, ['plan']], [120, ['plan', long]]] as const) {
+  for (const [bodyColumns, expected] of [[79, []], [80, ['plan']], [120, [long, 'plan']]] as const) {
     const ui = await row($, { bodyColumns })
     expect((await labels(ui)).slice(2)).toEqual([...expected])
     await ui.unmount()

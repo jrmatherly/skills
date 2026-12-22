@@ -11,7 +11,7 @@ The prompts are yours. They come from a git repository or a local folder of Mark
 
 ## Install
 
-The plugin needs Claude Code 2.1.337 or later and was tested on 2.1.354. In the terminal, `/p` runs at once, even while Claude is working. In Desktop it waits for the turn to end. A repository needs `git` on your `PATH`.
+The plugin needs Claude Code 2.1.337 or later and was tested on 2.1.355. In the terminal, `/p` runs at once, even while Claude is working. In Desktop it waits for the turn to end. A repository needs `git` on your `PATH`.
 
 From a shell:
 
@@ -41,11 +41,11 @@ Every option is optional. With none set, the plugin has only your clippings. Wit
 | Option | Title | Default | Meaning |
 | --- | --- | --- | --- |
 | `repo` | Repository | empty | Git URL (https or ssh) of your prompt repository |
-| `branch` | Branch | `main` | Branch of the repository to read |
+| `branch` | Branch | `main` | Branch of the repository to read, and to push saved prompts to |
 | `folder` | Folder | empty | Folder inside the repository that holds the prompts. Empty means the root |
-| `local_dir` | Local folder | empty | A local folder of prompts, read in place. Use it beside `repo` or instead of `repo` |
+| `local_dir` | Local folder | empty | A local folder of prompts, read and edited in place. Use it beside `repo` or instead of `repo` |
 | `snippetslab_folder` | SnippetsLab folder | empty | Name of the SnippetsLab folder whose snippets are prompts. Empty turns SnippetsLab off |
-| `refresh_hours` | Refresh hours | `6` | Hours between repository pulls. `0` pulls only on `/p sync`, when `repo` or `branch` changes, or until the first pull succeeds. A blank or negative value counts as `6` |
+| `refresh_hours` | Refresh hours | `6` | Hours between repository pulls. `0` turns off the timed pulls: the plugin then pulls only on `/p sync` or **Sync**, after you save or delete a prompt in the repository, when `repo` or `branch` changes, or until the first pull succeeds. A blank or negative value counts as `6` |
 
 Set the options in one of these ways, then start a new session:
 
@@ -63,6 +63,8 @@ Git runs in the background with every prompt turned off (`GIT_TERMINAL_PROMPT=0`
 
 - **HTTPS with a credential helper.** This is the recommended way. For GitHub, run `gh auth setup-git`, which sets `gh` as git's credential helper.
 - **SSH.** The key must be one that your SSH agent offers without a question. An agent that asks for approval on each use may ask on every background pull. The plugin sets `GIT_SSH_COMMAND='ssh -o BatchMode=yes'`, which overrides a `core.sshCommand` in your git config, so pick the key in `~/.ssh/config` instead.
+
+Saving a prompt pushes to the branch, so the same credentials need write access, and the branch must accept direct pushes. When a push is refused, the panel shows git's error and keeps your text.
 
 Do not put a token in the URL. [Trust](#trust) says where such a token ends up.
 
@@ -128,14 +130,14 @@ A prompt's own name wins over another prompt's alias.
 
 ## Use
 
-`/p help` prints a short cheat sheet of the commands, the panel and saving a draft; this README has the rest.
+`/p help` prints a short cheat sheet.
 
 ### `/p` commands
 
 | Command | What it does |
 | --- | --- |
 | `/p` | Opens the panel |
-| `/p <name> [text]` | Replaces the contents of the prompt box with the expanded prompt. You read it, edit it, and send it yourself |
+| `/p <name> [text]` | Replaces the contents of the prompt box with the expanded prompt. You read it, edit it, and send it yourself. Text typed there while the command waited is kept as a clipping first |
 | `/p send <name> [text]` | Sends the expanded prompt as your own prompt, without showing it first. If a turn is running, the prompt is sent when the session is idle. A prompt that starts with a slash command is filled into the box instead, for you to press Enter |
 | `/p save <name> [text]` | Saves `text` as the clipping `<name>`. With no `text`, saves your draft (see [Save a draft](#save-a-draft)) |
 | `/p rm <name>` | Removes the clipping `<name>` |
@@ -169,27 +171,28 @@ please ;;review
 The plugin adds one row of buttons above the prompt box: **Prompts**, **Clippings** with the number you have, and up to four of your most used prompts.
 
 - **Prompts** and **Clippings** open the panel on that tab, even while Claude is working.
-- A prompt's button fills the prompt box, like **Use** in the panel. One that ends in `…` asks for the text for its `$ARGUMENTS` first.
-- A narrow window shows only the first two, and long names only where they fit.
+- A prompt's button fills the prompt box, like **Use** in the panel. One that ends in `…` asks for the text for its `$ARGUMENTS` first. A SnippetsLab prompt never shows the `…`, but may ask.
+- A window under 80 columns shows only the first two. In a wider one, a name that doesn't fit is left out.
 - Desktop often draws the row only once you type or send something in a new session.
 
 ### The panel
 
 `/p` with nothing after it, or a button in the row above the prompt box, opens a panel with two tabs, **Prompts** and **Clippings**.
 
-**Prompts** lists every prompt, the ones you use most first.
+**Prompts** lists every prompt, the ones you use most first. An unsaved edit whose file is gone comes before them.
 
 - Type to filter. A row stays when every word that you typed appears in its name, aliases, description, or source. Case does not matter. Enter uses the first row. With an empty filter, Enter does nothing.
-- **Use** puts the prompt in the prompt box and closes the panel. A prompt with `$ARGUMENTS` first asks for the text to add and shows the result as you type.
-- **Open** shows the prompt for [editing](#edit-a-prompt). A clipping opens as a clipping, and a SnippetsLab prompt is read only.
-- **New prompt** starts one. It isn't there when neither `repo` nor `local_dir` is set.
+- **Use** puts the prompt in the prompt box and closes the panel. A prompt with `$ARGUMENTS` first asks for the text to add and shows the result when you pause.
+- **Open** shows the prompt for [editing](#edit-a-prompt). A clipping opens as a clipping, and a SnippetsLab prompt, or one with control characters, is read only. A file that is not UTF-8 text can't be opened.
+- **New prompt** starts one. It is saved as `<name>.md` in `folder` of your repository, or in `local_dir` when no `repo` is set. It isn't there when neither is set. A name that is empty, already used, a `/p` subcommand or `readme` is refused.
+- **Send** is inside an open library prompt, and next to the text box of a prompt that takes `$ARGUMENTS`. For any other, use `/p send <name>`.
 - **Sync** does what `/p sync` does.
 
 **Clippings** has a box to paste or type into. **Keep** saves it as a clipping: no name needed. Each clipping has **Insert**, which puts its text at the cursor in the prompt box, **Copy**, and **Open**. An open clipping saves as you type, and can be pinned to the top, turned into a prompt, or deleted.
 
 **Save from the chat.** In Desktop, select text in the conversation, right-click, and choose **Save to clippings**. On a code block with nothing selected, it saves the whole block.
 
-**Use never loses what is in the prompt box.** Text you had typed there is kept as a clipping first, and a pop-up says so. When the box holds a folded paste or an image, which the plugin can't read, nothing is filled and the pop-up says why.
+**Use never loses what is in the prompt box.** Text you had typed there is kept as a clipping first, and a pop-up says so. When the box holds a folded paste or an image, which the plugin can't read, or more than 64 KiB, nothing is filled and the pop-up says why.
 
 - In the terminal, the panel says how to reach it with the keyboard when it doesn't have it, and Esc closes it. In Desktop the panel is a tab: close it with the tab's ×.
 - In a box of several lines, Enter presses the button next to the box. Shift+Enter adds a line in Desktop.
@@ -201,10 +204,10 @@ The plugin adds one row of buttons above the prompt box: **Prompts**, **Clipping
 
 - **Only Save publishes.** Enter in a box, or its **Keep draft** button, keeps the draft on this machine.
 - **What you type is kept as you type it.** Close the panel or end the session, and the prompt is marked `Not saved yet` until you save it or press **Discard**.
-- **Commits use your own git settings**, signing included. If your signing key asks for approval, the panel waits for it. You can keep typing while a save runs.
+- **Commits use your own git settings**, signing included. If your signing key asks for approval, the panel waits up to two minutes for it. After that the save fails and your text is kept. You can keep typing while a save runs.
 - Changing the name writes a `name:` line. The file keeps its name. Front matter that the plugin doesn't know is left as it was.
-- **Use**, **Send** and **Copy** take the text as you have edited it.
-- **Delete** asks first, then deletes the file, with a commit when it is in the repository.
+- In an open prompt, **Use**, **Send** and **Copy** take the text as you have edited it. **Use** in the list takes the saved text.
+- **Delete** asks first, then deletes the file. For a prompt in the repository, it commits and pushes the deletion at once.
 - When a save fails, the panel says why and keeps your text.
 
 ### When a prompt changed elsewhere
@@ -213,6 +216,8 @@ A save never replaces a version newer than the one you opened. If the prompt cha
 
 - **Keep mine** saves your changes over the new version. Fields that you didn't change keep the other version's text.
 - **Use theirs** drops your changes.
+
+If the prompt was deleted elsewhere, **Keep mine** writes it again. If it changed before you deleted it, the button is **Delete anyway**.
 
 If another session on this machine changed the same draft or clipping, the panel says so and stops saving yours over it. Copy your text, then open the prompt again.
 
@@ -233,7 +238,7 @@ What counts as a draft:
 - A prompt recalled with the up arrow, a fill from a plugin, and a cleared box leave the remembered draft as it was, unless you then edit it or clear it with Ctrl+U or Ctrl+W.
 - Clearing a draft with backspace, Ctrl+W or Ctrl+U, a line at a time, keeps the whole draft.
 
-The draft is kept in memory only. It is never written to disk, and it is gone when the session ends.
+The plugin keeps this remembered draft in memory only, and it is gone when the session ends. Text in the prompt box is written to disk only when you save it, or when **Use** keeps it as a clipping.
 
 ### Desktop and terminal
 
@@ -244,7 +249,8 @@ The draft is kept in memory only. It is never written to disk, and it is gone wh
 | `/p` while Claude is working | Waits for the turn to end. Use the buttons above the prompt box | Runs at once |
 | **Save to clippings** on a right-click | Yes | No such menu |
 | `;;name` on send | Yes, from the start of the session | Yes |
-| `/p send` and **Send** | Yes | Yes |
+| `/p send` | Yes. A prompt that starts with a slash command needs the app attached | Yes |
+| **Send** in the panel | After the app attaches | Yes |
 | `;;` typeahead | Not drawn | Yes. It matches the start of a name, not aliases |
 
 The Desktop app attaches to a session some time after the session starts. Until then it refuses fills and panes, and the plugin prints text instead.
@@ -266,7 +272,7 @@ They are plain text in a file that only your account can read. Don't keep passwo
 - The panel's **Clippings** tab keeps text without a name, too. Those are not prompts, so `/p` and `;;` don't find them.
 - A clipping over 64 KiB is refused, and so is a name that is a `/p` subcommand.
 
-A named clipping shadows a library prompt of the same name. To move one into your repository, open it in the panel and press **Make it a prompt**. The clipping goes once the prompt is saved.
+A named clipping shadows a library prompt of the same name. To make one a prompt file, open it in the panel and press **Make it a prompt**, which needs `repo` or `local_dir`. The clipping goes once the prompt is saved, unless it was edited since.
 
 Prompts that an earlier version kept in its scratchpad become named clippings the next time a session starts.
 
@@ -297,9 +303,9 @@ claude plugin update prompts@jrmatherly-skills
 
 ## Trust
 
-- **A saved prompt is sent as your own words.** `/p send`, **Send**, and `;;name` put the prompt's text in your turn, with the same authority as text that you type. Read a shared or third-party prompts repository before you point the plugin at it. The plugin pulls new commits in the background, so a later push by anyone who can write to the repository changes what `;;name` and `/p send` send. For a repository that others can write to, set `refresh_hours` to `0` and read the changes before you run `/p sync`, or use `/p <name>`, which shows the text before you send it.
+- **A saved prompt is sent as your own words.** `/p send`, **Send**, and `;;name` put the prompt's text in your turn, with the same authority as text that you type. Read a shared or third-party prompts repository before you point the plugin at it. The plugin pulls new commits in the background, so a later push by anyone who can write to the repository changes what `;;name` and `/p send` send. For a repository that others can write to, set `refresh_hours` to `0` and read the changes before you sync or save a prompt, or use `/p <name>`, which shows the text before you send it.
 - **The plugin never runs a prompt's text.** It runs no shell, and a prompt has no syntax to read a file. A `;;name` inside a saved prompt is expanded when you fill the prompt and then send it yourself. It is left as typed when the prompt came in through `;;name`, `/p send` or the panel's **Send**: text the plugin sends doesn't pass back through its own `;;` expansion (measured with the pane's Send).
-- **Saving a prompt commits and pushes to your repository**, with your own git settings, commit signing included. The plugin fetches first, and does not replace a version newer than the one you opened. A save also pulls everyone's latest prompts. With a repository that others can write to, `refresh_hours` set to `0` therefore holds changes back only until your next save.
+- **Saving a prompt commits and pushes to your repository**, with your own git settings, commit signing included. The plugin fetches first, and does not replace a version newer than the one you opened. A save also pulls everyone's latest prompts, even with `refresh_hours` at `0`.
 - **The only program it starts is `git`**: `init`, `fetch` and `reset` for its copy of your repository, and `rev-parse`, `cat-file`, `worktree`, `add`, `commit` and `push` to open and save a prompt. Each save works in a temporary worktree in the plugin's data folder. The plugin reads files under `local_dir` and under that copy, writes a prompt under `local_dir` when you save one, and calls SnippetsLab's `search_snippets` and `get_snippet` tools when `snippetslab_folder` is set.
 - **A token in the repository URL is stored in two places.** The URL is in your Claude Code settings with the other options. After a pull succeeds, the plugin also keeps the URL as given in its own store, to notice when `repo` changes. The plugin hides the credentials in git errors and leaves the URL out of `/p status`, but both stored copies hold the token. Use a credential helper or SSH instead.
 

@@ -19,7 +19,7 @@ export const config = (o: PluginOptions): Config => ({
   refreshHours: refreshHours(o.refresh_hours),
 })
 
-// Number('') is 0, which would pull only on /p sync; a missing, blank, junk or negative value is the default.
+// Number('') is 0, which would turn the timed pulls off; a missing, blank, junk or negative value is the default.
 const REFRESH_HOURS = 6 // as plugin.json's default
 export const refreshHours = (v: unknown): number => {
   const n = Number(String(v ?? '').trim() || REFRESH_HOURS)
@@ -160,7 +160,7 @@ export async function resolve($: EngineInterface, cfg: Config, name: string, tex
   return { entry, expansion: expand(body.body, text) }
 }
 
-// Exported for tests: the test kit refuses a submit from command.run (live it is sent, measured) and hides a press's consent from the hook beneath.
+// The test kit refuses a submit from command.run (live it is sent, measured) and hides a press's consent from the hook beneath, so tests call this.
 export const sendArgs = (name: string, expansion: string, how = 'Typed /p send'): PromptSubmitArgs => ({ text: expansion, asUser: true, consent: `${how} ${name}` })
 
 // The box folds a long paste, or the middle of a long text, into a marker. No hook sees a folded paste before it is sent
@@ -195,9 +195,9 @@ export async function fillBox($: EngineInterface, text: string): Promise<PromptF
 const IMAGE = /\[Image #\d+\]/
 
 // Keeps what a fill would replace. False when it can't be kept, and then nothing may be filled.
-async function keepBox($: EngineInterface, text: string): Promise<boolean> {
+export async function keepBox($: EngineInterface, text: string): Promise<boolean> {
   const held = (await $.prompt.read()).text
-  if (!held.trim() || held === lastFill || held === text) return true
+  if (!held.trim() || held === lastFill || held === text || index.clips.some(c => c.text === held)) return true
   const marker = (held.match(FOLDED) ?? held.match(IMAGE))?.[0]
   if (marker) {
     $.ui.toast(`Not filled: the prompt box holds ${marker}, which can't be kept as a clipping. Send it or clear it first.`)

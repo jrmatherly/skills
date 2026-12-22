@@ -127,6 +127,7 @@ async function writeEdit($: EngineInterface, key: string, d: Draft): Promise<voi
 
 export function typed($: EngineInterface, key: string, d: Draft, fields: Partial<PromptFields>): void {
   d.edit = { ...d.edit, fields: { ...d.edit.fields, ...fields } }
+  if (d.edit.clip && !isDirty(d.edit)) d.edit = { ...d.edit, clip: undefined } // emptied: what is typed next is not the clipping's
   writeSoon($, d, () => writeEdit($, key, d))
 }
 export function keepDraft($: EngineInterface, key: string, d: Draft): Promise<void> {
@@ -169,7 +170,8 @@ type Done = { onStart: () => Promise<void>; onEnd: (went: 'saved' | 'closed' | '
 // Starts a save and returns: signing can take longer than the 10 s a press may (measured). A second one meanwhile does nothing.
 export function save($: EngineInterface, cfg: Config, key: string, d: Draft, isDelete: boolean, done: Done): void {
   if (sending) return
-  d.why = isDelete ? undefined : problem(key, d.edit) ?? (d.edit.path && !isDirty(d.edit) ? 'Nothing has changed.' : undefined)
+  const why = isDelete ? undefined : problem(key, d.edit) ?? (d.edit.path && !isDirty(d.edit) ? 'Nothing has changed.' : undefined)
+  d.why = why && `Not saved: ${why}`
   if (d.why) return redraw($)
   sending = d
   void (async () => {
@@ -178,7 +180,10 @@ export function save($: EngineInterface, cfg: Config, key: string, d: Draft, isD
       await done.onStart()
       went = await run($, cfg, key, d, isDelete)
     } catch (x) { d.why = clean(message(x)) } finally { sending = undefined }
-    if (d.why) $.ui.toast(`Not saved: ${d.why}`) // the panel may be closed by now
+    if (d.why) {
+      d.why = `Not ${isDelete ? 'deleted' : 'saved'}: ${d.why}`
+      $.ui.toast(d.why) // the panel may be closed by now
+    }
     await done.onEnd(went)
     redraw($)
   })().catch(x => $.ui.toast(clean(message(x))))
@@ -204,6 +209,7 @@ async function run($: EngineInterface, cfg: Config, key: string, d: Draft, isDel
     if (sent.path) $.ui.toast(`${name} changed since you opened it, so nothing was ${isDelete ? 'deleted' : 'saved'}. Open it to choose.`)
     return 'kept'
   }
+  d.theirs = undefined // answered: this save landed
   const synced = isRepo ? await sync($, cfg, true) : await rebuildIndex($, cfg)
   $.ui.toast(`${isDelete ? 'Deleted' : 'Saved'} ${name}.${synced?.isBusy || synced?.error ? ' Press Sync to see it in the list.' : ''}`)
   if (sent.clip && !d.isStale) {
@@ -240,7 +246,7 @@ async function forget($: EngineInterface, key: string, d: Draft): Promise<void> 
 export async function takeMine($: EngineInterface, key: string, d: Draft): Promise<void> {
   const { theirs, edit } = d
   if (!theirs) return
-  if (theirs.raw === null || theirs.isDelete) return replace($, key, d, { ...edit, raw: theirs.raw ?? edit.raw, base: theirs.base })
+  if (theirs.raw === null) return replace($, key, d, { ...edit, base: theirs.base })
   const was = fieldsOf(edit.path, edit.raw)
   const now = fieldsOf(edit.path, theirs.raw)
   const mine = edit.fields
@@ -334,7 +340,7 @@ export const clipOf = (id: string) => index.clips.find(c => c.id === id)
 
 // The box for a new clipping. Sessions share its stored copy, and one that finds it changed keeps its own text in memory.
 const CLIP = 'edit:clip'
-export type NewClip = Kept & { text: string; version: number; rev: number }
+export type NewClip = Kept & { text: string; version: number; rev: number; isTold?: boolean }
 let newClip: NewClip | undefined
 
 export async function newClipBox($: EngineInterface): Promise<NewClip> {
@@ -345,8 +351,11 @@ export async function newClipBox($: EngineInterface): Promise<NewClip> {
 async function writeNewClip($: EngineInterface, b: NewClip): Promise<void> {
   try {
     if (b.text) {
-      const { isSet, version } = await $.store.set(CLIP, b.text, { ifVersion: b.version })
-      if (isSet) b.version = version
+      let set = await $.store.set(CLIP, b.text, { ifVersion: b.version })
+      if (!set.isSet && set.version === 0) set = await $.store.set(CLIP, b.text, { ifVersion: 0 }) // the other session has emptied its box since
+      if (set.isSet) b.version = set.version
+      else if (!b.isTold) $.ui.toast('Another session is using this box, so your text is not stored yet. Press Keep to store it.')
+      b.isTold = !set.isSet
     } else if (b.version > 0 && (await $.store.delete(CLIP, { ifVersion: b.version })).isDeleted) b.version = 0
   } catch (x) { $.ui.toast(`Your text could not be kept: ${clean(message(x))}`) }
 }

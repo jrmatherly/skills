@@ -32,7 +32,7 @@ function remote(over: { tips?: string[]; blobs?: Record<string, string | null>; 
   const written: Record<string, string | null> = {}
   const $ = {
     process: { run: f.run },
-    fs: { write: async (p: string, t: string) => { written[p] = t }, remove: async (p: string) => { written[p] = null } },
+    fs: { write: async (p: string, t: string) => { written[p] = t; return { isSet: true, version: 1 } }, remove: async (p: string) => { written[p] = null } },
   } as unknown as Pick<EngineInterface, 'fs' | 'process'>
   const steps = () => f.argvs().map(a => a.replace(/save-[a-z0-9]+/g, 'save-X'))
   return { $, steps, calls: f.calls, written, commits: () => commits }

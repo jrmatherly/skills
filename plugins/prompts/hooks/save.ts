@@ -63,13 +63,16 @@ async function fetchTip($: Git, opts: RepoOpts): Promise<string> {
 }
 
 // Commits in a worktree of its own: a sync resets the plugin's copy, and a commit made there could be lost while its push reports success.
-async function commitOn($: Git, opts: RepoOpts, tip: string, change: Change): Promise<{ commit: string } | { pushError: string; commit: string }> {
+async function commitOn($: Git, opts: RepoOpts, tip: string, change: Change, isNew: boolean): Promise<{ commit: string; pushError?: string }> {
   const dir = `${opts.dataDir}/save-${Math.random().toString(36).slice(2, 10)}`
   await git($, library(opts), ['worktree', 'prune'])
   try {
     await git($, library(opts), ['worktree', 'add', '--detach', dir, tip])
     if (change.text === null) await $.fs.remove(`${dir}/${change.path}`)
-    else await $.fs.write(`${dir}/${change.path}`, change.text)
+    else if (isNew) {
+      // git tells Review.md from review.md, and most Macs don't
+      if (!(await $.fs.write(`${dir}/${change.path}`, change.text, { ifVersion: 0 })).isSet) throw new Error(`${change.path} already exists, with other capitals. Pick another name.`)
+    } else await $.fs.write(`${dir}/${change.path}`, change.text)
     await git($, dir, ['add', '-A', '--', change.path])
     await git($, dir, ['commit', '-m', change.subject, '--', change.path], 120_000) // signing can wait for a person
     const commit = (await git($, dir, ['rev-parse', 'HEAD'])).trim()
@@ -78,7 +81,7 @@ async function commitOn($: Git, opts: RepoOpts, tip: string, change: Change): Pr
       return { commit }
     } catch (x) { return { commit, pushError: message(x) } }
   } finally {
-    await git($, library(opts), ['worktree', 'remove', '--force', dir]).catch(() => {}) // the next save prunes what is left
+    await git($, library(opts), ['worktree', 'remove', '--force', dir]).catch(() => {}) // a stray checkout harms nothing
   }
 }
 
@@ -93,8 +96,8 @@ export async function saveToRepo($: Git, opts: RepoOpts, change: Change): Promis
       const theirs = blob ? await textOf($, opts, blob) : null
       if (theirs === change.text) return { isSaved: true, base: blob } // an earlier push landed although it was reported failed
       if (blob !== change.base) return { isChanged: true, theirs, base: blob }
-      const done = await commitOn($, opts, tip, change)
-      if (!('pushError' in done)) return { isSaved: true, base: await blobAt($, opts, done.commit, change.path) }
+      const done = await commitOn($, opts, tip, change, blob === null)
+      if (done.pushError === undefined) return { isSaved: true, base: await blobAt($, opts, done.commit, change.path) }
       const refused = new Error(done.pushError)
       const now = await fetchTip($, opts).catch(() => { throw refused })
       if (now === tip || tries > 0) throw refused // the tip didn't move, so a retry would only ask for a second signature
