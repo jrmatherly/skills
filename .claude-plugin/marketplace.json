@@ -157,7 +157,7 @@
     },
     {
       "name": "prompts",
-      "description": "A prompt library: fill or send saved prompts from a git repository, a local folder, a scratchpad and SnippetsLab",
+      "description": "A prompt library: fill or send saved prompts from a git repository, a local folder, your clippings and SnippetsLab",
       "source": "./plugins/prompts"
     }
   ]

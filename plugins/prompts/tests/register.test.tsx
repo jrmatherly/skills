@@ -1,68 +1,8 @@
-import { expect, mock, test } from 'claude-code/testing'
-import type { Engine } from 'claude-code/testing'
-import type { On, PromptChangeInput, PromptEditInput, PromptEditResult, PromptFillInput, PromptFillResult, PromptSubmitInput } from 'claude-code'
-import { fillReply, isDraft, pickNotice, refreshHours, remember, sendArgs } from '../hooks/register'
-
-const REPO = 'https://example.com/prompts.git'
-
-// The world beneath the mod: a store, a clock, a plugin data folder and a file tree the test can change.
-function world(on: On, files: Record<string, string>, fill: PromptFillResult = { isFilled: true }, env: Record<string, string> = { CLAUDE_PLUGIN_DATA: '/data' }, stored: Record<string, unknown> | false = {}) {
-  if (stored) mock.store(on, stored) // false: the test answers the store itself
-  const clock = mock.clock(on, { now: 10 * 3600_000 })
-  const fills: PromptFillInput[] = []
-  const toasts: string[] = []
-  const specs: unknown[] = []
-  const submitted: string[] = []
-  on('command.register', ($, e) => { specs.push(e); return { value: { command: e.name } } })
-  on('session.start', () => ({ cwd: '/work' }))
-  on('process.hookEnv', () => ({ value: env }))
-  on('fs.list', ($, e) => {
-    const dir = `${e.path}/`
-    const kids = new Map<string, 'file' | 'dir'>() // the immediate children, so nested paths walk as folders
-    for (const rest of Object.keys(files).filter(p => p.startsWith(dir)).map(p => p.slice(dir.length))) {
-      const at = rest.indexOf('/')
-      kids.set(at < 0 ? rest : rest.slice(0, at), at < 0 ? 'file' : 'dir')
-    }
-    if (!kids.size) return { deny: 'ENOENT' } as never
-    return { value: [...kids].map(([name, kind]) => ({ name, kind, size: files[dir + name]?.length ?? 0, mtimeMs: 0, isLink: false })) }
-  })
-  on('fs.read', ($, e) => (e.path in files ? { value: files[e.path]! } : ({ deny: 'ENOENT' } as never)))
-  on('prompt.fill', ($, e) => { fills.push(e); return fill })
-  const submits: PromptSubmitInput[] = []
-  let isHeld = false // a submit that never answers, as one waiting for idle while a turn runs
-  on('prompt.submit', ($, e) => { submitted.push(e.text); submits.push(e); return isHeld ? new Promise<never>(() => {}) : { text: e.text } })
-  on('ui.toast', ($, e) => { toasts.push(e.text ?? ''); return { value: undefined } })
-  const closed: string[] = []
-  on('ui.close', ($, e) => { closed.push(e.id); return { value: undefined } })
-  // The prompt box: edits splice into it, and the mod's $.prompt.read sees it.
-  let box = ''
-  let rewrite: PromptEditResult | undefined // a hook beneath that answers with its own box
-  on('prompt.edit', ($, e) => {
-    box = e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end)
-    return rewrite ?? { text: box, cursor: e.start + e.inputText.length }
-  })
-  on('prompt.change', ($, e) => { box = e.text; return { text: e.text } })
-  on('prompt.read', () => ({ value: { text: box, cursor: box.length } }))
-  return { clock, fills, toasts, specs, submitted, submitEvents: submits, submits: () => submitted.length, closed, hold: () => { isHeld = true }, box: () => box, setBox: (t: string) => { box = t }, rewrite: (r: PromptEditResult) => { rewrite = r } }
-}
-
-// The kit raises prompt.edit and prompt.change, but Engine's types lack them.
-type Box = { edit(e: PromptEditInput): Promise<PromptEditResult>; change(e: PromptChangeInput): Promise<unknown> }
-const box = ($: Engine) => $.prompt as unknown as Box
-const edit = ($: Engine, text: string, start: number, end: number, inputText: string) =>
-  box($).edit({ origin: { kind: 'composer' }, text, cursor: start, start, end, inputText })
-// Types each character at the end of the box, as a person would.
-async function type($: Engine, w: { box: () => string }, s: string) {
-  for (const c of s) await edit($, w.box(), w.box().length, w.box().length, c)
-}
-const change = ($: Engine, text: string, kind: string) => box($).change({ text, cursor: text.length, origin: { kind } as never })
-
-const start = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
-const p = ($: Engine, args: string) =>
-  $.command.run({ command: 'p', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
-const LOCAL = { local_dir: '/prompts' }
-const send = ($: Engine, text: string, command?: { name: string; args: string }) =>
-  $.prompt.submit({ text, wait: false, origin: { kind: 'composer' }, ...(command && { command }) })
+import { expect, test } from 'claude-code/testing'
+import type { PromptEditInput } from 'claude-code'
+import { fillReply, isDraft, pickNotice, refreshHours, sendArgs } from '../hooks/core'
+import { remember } from '../hooks/register'
+import { change, edit, LOCAL, p, PANE, REPO, send, start, type, world } from './world'
 
 test('session.start registers p', async ($, on) => {
   const w = world(on, {})
@@ -266,15 +206,15 @@ test('/p replies /p failed when its hook throws', async ($, on) => {
   expect(await p($, 'status')).toEqual({ text: expect.stringMatching(/^\/p failed: .*store down/), isTextDisplayOnly: true })
 })
 
-test('a failing scratchpad still loads the library, and /p status says why', { options: LOCAL }, async ($, on) => {
+test('failing clippings still load the library, and /p status says why', { options: LOCAL }, async ($, on) => {
   const w = world(on, { '/prompts/review.md': 'Review' }, undefined, undefined, false)
   on('store.keys', () => ({ deny: 'keys down' }))
   on('store.get', () => ({ value: undefined }))
   await start($)
   await w.clock.settle()
   const lines = (await p($, 'status')).text!.split('\n')
-  expect(lines.slice(0, 2)).toEqual(['scratch: 0', 'library: 1'])
-  expect(lines[2]).toMatch(/^scratch: .*keys down/)
+  expect(lines.slice(0, 2)).toEqual(['clippings: 0', 'library: 1'])
+  expect(lines[2]).toMatch(/^clippings: .*keys down/)
 })
 
 test('an empty body fills, sends and expands nothing', { options: LOCAL }, async ($, on) => {
@@ -285,13 +225,12 @@ test('an empty body fills, sends and expands nothing', { options: LOCAL }, async
   expect(await p($, 'send blank')).toEqual({ text: 'blank is empty', isTextDisplayOnly: true })
   await send($, 'hi ;;blank')
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: 'fill:library:/prompts/blank.md' })
-  await ui.press({ key: 'send:library:/prompts/blank.md' })
+  await ui.press({ key: 'use:library:/prompts/blank.md' })
   await ui.unmount()
   await w.clock.settle()
   expect(w.submitted).toEqual(['hi ;;blank'])
   expect(w.fills).toEqual([])
-  expect(w.toasts).toEqual([';;blank is empty', 'blank is empty', 'blank is empty'])
+  expect(w.toasts).toEqual([';;blank is empty', 'blank is empty'])
 })
 
 test('a stored sync whose next fetch fails still serves the earlier copy', { options: { repo: REPO } }, async ($, on) => {
@@ -336,6 +275,16 @@ test('/p save draft with text, then /p draft fills it', async ($, on) => {
   expect(await p($, 'save draft Look at $ARGUMENTS')).toEqual({ text: 'Saved draft.', isTextDisplayOnly: true })
   await p($, 'draft auth.ts')
   expect(w.fills.map(f => f.text)).toEqual(['Look at auth.ts'])
+})
+
+test('a scratchpad prompt from an earlier version is there from the start', async ($, on) => {
+  const w = world(on, {}, undefined, undefined, { 'scratch:draft': 'Look at $ARGUMENTS' })
+  await start($)
+  await w.clock.settle()
+  expect((await p($, 'list')).text).toBe('1 prompt\n\n**clipping** (1)\n- `draft`')
+  await p($, 'draft auth.ts')
+  expect(w.fills.map(f => f.text)).toEqual(['Look at auth.ts'])
+  expect(w.toasts).toEqual([])
 })
 
 test('/p save slugs the name', async ($, on) => {
@@ -523,7 +472,7 @@ test('/p rm draft removes it', async ($, on) => {
   await p($, 'save draft x')
   expect(await p($, 'rm draft')).toEqual({ text: 'Removed draft.', isTextDisplayOnly: true })
   expect((await p($, 'draft')).text).toBe('No prompt named draft.')
-  expect((await p($, 'rm draft')).text).toBe('No scratch prompt named draft.')
+  expect((await p($, 'rm draft')).text).toBe('No clipping named draft.')
 })
 
 test('/p sync forces a fetch and rebuilds', { options: { repo: REPO } }, async ($, on) => {
@@ -601,7 +550,7 @@ test('/p status lists sources, counts, last sync and errors', { options: { repo:
   const out = await p($, 'status')
   expect(out.isTextDisplayOnly).toBe(true)
   expect(out.text).toBe([
-    'scratch: 1',
+    'clippings: 1',
     'library: 2',
     'snippetslab: 0',
     'repo (main): last sync never',
@@ -627,7 +576,7 @@ test('a root that cannot be listed shows in /p status', { options: { local_dir: 
   const w = world(on, { '/prompts/review.md': 'Review' })
   await start($)
   await w.clock.settle()
-  expect((await p($, 'status')).text).toBe(['scratch: 0', 'library: 0', 'library: cannot read /typo: prompts: $.fs.list: ENOENT'].join('\n'))
+  expect((await p($, 'status')).text).toBe(['clippings: 0', 'library: 0', 'library: cannot read /typo: prompts: $.fs.list: ENOENT'].join('\n'))
 })
 
 test('subcommands ignore case, and /p status flags a reserved alias', { options: LOCAL }, async ($, on) => {
@@ -646,7 +595,7 @@ test('/p list prints every entry, marking shadowed ones', { options: LOCAL }, as
   await p($, 'save x mine')
   const out = await p($, 'list')
   expect(out).toEqual({
-    text: '2 prompts, 1 shadowed\n\n**scratch** (1)\n- `x`\n\n**library** (2)\n- `review`: Review the diff\n- `x` *(shadowed)*',
+    text: '2 prompts, 1 shadowed\n\n**clipping** (1)\n- `x`\n\n**library** (2)\n- `review`: Review the diff\n- `x` *(shadowed)*',
     isTextDisplayOnly: true,
   })
 })
@@ -674,7 +623,8 @@ test('/p send and Send fill a prompt that starts with a slash command instead of
   })
   expect(w.fills).toEqual([expect.objectContaining({ text: '/jstack:land 38 handoff', mode: 'replace' })])
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.press({ key: 'send:library:/prompts/land.md' })
+  await ui.press({ key: 'use:library:/prompts/land.md' }) // asks for the text first
+  await ui.press({ key: 'send' })
   await w.clock.settle()
   expect(w.fills).toHaveLength(2)
   expect(w.submits()).toBe(0)
@@ -688,7 +638,8 @@ test('a refused fill of a slash-command prompt never points at ;;name', { option
   await w.clock.settle()
   expect((await p($, 'send land 38')).text).toBe('Not filled. Copy the text below into the prompt box and press Enter.\n\n```\n/jstack:land 38 handoff\n```')
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.press({ key: 'send:library:/prompts/land.md' })
+  await ui.press({ key: 'use:library:/prompts/land.md' }) // asks for the text first
+  await ui.press({ key: 'send' })
   await w.clock.settle()
   expect(w.submits()).toBe(0)
   expect(w.toasts).toEqual(['Not filled. Run /p land to print it, then copy it into the prompt box and press Enter.'])
@@ -716,78 +667,15 @@ test('/p save refuses a subcommand name', async ($, on) => {
   expect((await p($, 'list')).text).toBe('No prompts.')
 })
 
-const PANE = {
-  plugin: 'prompts',
-  component: 'Pane',
-  requestId: 'prompts',
-  props: { title: 'Prompts', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 20 }, view: {} },
-} as const
 const THREE = {
   '/prompts/review.md': '---\ndescription: Review the diff\n---\nReview',
   '/prompts/plan.md': '---\ndescription: Plan a change\n---\nPlan',
   '/prompts/notes.md': 'Notes',
 }
-const REVIEW_KEY = 'library:/prompts/review.md'
-
-test('the pane filters by query on every surface', { options: LOCAL }, async ($, on) => {
-  const w = world(on, THREE)
-  await start($)
-  await w.clock.settle()
-  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
-    const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await ui.findAll({ type: 'Button', key: `fill:${REVIEW_KEY}` })).toHaveLength(1)
-    await ui.input({ key: 'q', text: '', kind: 'change' })
-    expect((await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('fill:'))).toHaveLength(3)
-    await ui.input({ key: 'q', text: 'rev', kind: 'change' })
-    expect((await ui.findAll({ type: 'Button' })).map(b => b.key)).toEqual([`fill:${REVIEW_KEY}`, `send:${REVIEW_KEY}`, 'save'])
-    expect((await ui.find({ type: 'Text', text: /^review/ }))?.text).toContain('Review the diff')
-    await ui.unmount()
-  }
-})
-
-test('Enter fills the first match', { options: LOCAL }, async ($, on) => {
-  const w = world(on, THREE)
-  await start($)
-  await w.clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.input({ key: 'q', text: 'pla' })
-  expect(w.fills).toEqual([expect.objectContaining({ text: 'Plan', mode: 'replace' })])
-  expect(w.closed).toEqual(['prompts'])
-  await ui.unmount()
-})
-
-test('Fill fills and closes', { options: LOCAL }, async ($, on) => {
-  const w = world(on, THREE)
-  await start($)
-  await w.clock.settle()
-  await p($, 'save review mine') // the shadowed library row fills its own body
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  await ui.press({ key: `fill:${REVIEW_KEY}` })
-  await ui.press({ key: 'fill:scratch:review' })
-  expect(w.fills.map(f => f.text)).toEqual(['Review', 'mine'])
-  expect(w.closed).toEqual(['prompts', 'prompts'])
-  expect(await ui.find({ type: 'Text', text: /shadowed/ })).toBeDefined()
-  await ui.unmount()
-})
-
-test('Send submits with consent without awaiting', { options: LOCAL }, async ($, on) => {
-  const w = world(on, THREE)
-  w.hold()
-  await start($)
-  await w.clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.press({ key: `send:${REVIEW_KEY}` }) // returns although the submit never answers
-  // The kit keeps the consent from the hook beneath, so sendArgs carries that assertion.
-  expect(sendArgs('review', 'Review', 'Pressed Send on')).toEqual({ text: 'Review', asUser: true, consent: 'Pressed Send on review' })
-  expect(w.submitEvents).toEqual([expect.objectContaining({ text: 'Review', origin: expect.objectContaining({ asUser: true }) })])
-  expect(w.closed).toEqual(['prompts'])
-  expect(w.fills).toEqual([])
-  await ui.unmount()
-})
 
 test('/p with the pane not placed prints the list and closes the pane', { options: LOCAL }, async ($, on) => {
   const w = world(on, THREE)
-  on('ui.open', () => ({ value: { isPlaced: false, reason: 'no-surface' } }) as never)
+  w.unplace()
   await start($)
   await w.clock.settle()
   expect(await p($, '')).toEqual({
@@ -797,107 +685,7 @@ test('/p with the pane not placed prints the list and closes the pane', { option
   expect(w.closed).toEqual(['prompts'])
 })
 
-test('/p with the pane placed resets the filter and opens it focused', { options: LOCAL }, async ($, on) => {
-  const w = world(on, THREE)
-  const opens: unknown[] = []
-  on('ui.open', ($, e) => { opens.push(e); return { value: { isPlaced: true } } as never })
-  await start($)
-  await w.clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.input({ key: 'q', text: 'rev', kind: 'change' })
-  expect(await p($, '')).toEqual({})
-  expect(opens).toEqual([expect.objectContaining({ id: 'prompts', title: 'Prompts', focus: true, closeOnEscape: true })])
-  expect(w.closed).toEqual([])
-  await ui.unmount()
-  const again = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await again.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('fill:'))).toHaveLength(3)
-  await again.unmount()
-})
-
-test('the filter needs every word, searches source and aliases, ignores case, and Enter on nothing fills nothing', { options: LOCAL }, async ($, on) => {
-  const w = world(on, { ...THREE, '/prompts/cr.md': '---\naliases: [codecheck]\n---\nCR' })
-  await start($)
-  await w.clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  const fills = async () => (await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('fill:')).map(b => b.key)
-  await ui.input({ key: 'q', text: 'REVIEW diff', kind: 'change' })
-  expect(await fills()).toEqual([`fill:${REVIEW_KEY}`])
-  await ui.input({ key: 'q', text: 'CodeCheck', kind: 'change' })
-  expect(await fills()).toEqual(['fill:library:/prompts/cr.md'])
-  await ui.input({ key: 'q', text: 'library plan', kind: 'change' })
-  expect(await fills()).toEqual(['fill:library:/prompts/plan.md'])
-  await ui.input({ key: 'q', text: '  ' })
-  expect(w.fills).toEqual([])
-  await ui.unmount()
-})
-
-test('a second press while the first runs sends once', { options: LOCAL }, async ($, on) => {
-  const w = world(on, THREE)
-  w.hold()
-  await start($)
-  await w.clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await Promise.all([ui.press({ key: `send:${REVIEW_KEY}` }), ui.press({ key: `send:${REVIEW_KEY}` })])
-  expect(w.submitEvents).toHaveLength(1)
-  await ui.unmount()
-})
-
-test('Save draft saves the box, else the remembered draft, then clears the name', { options: LOCAL }, async ($, on) => {
-  const w = world(on, THREE)
-  await start($)
-  await w.clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  w.setBox('in the box')
-  await ui.input({ key: 'name', text: 'boxed', kind: 'change' })
-  await ui.press({ key: 'save' })
-  expect(w.toasts).toEqual(['Saved boxed from the prompt box (10 characters).'])
-  expect((await ui.find({ type: 'Input', key: 'name' }))?.props.value).toBe('')
-  expect(await ui.findAll({ type: 'Button', key: 'fill:scratch:boxed' })).toHaveLength(1)
-  await type($, w, ' too')
-  w.setBox('')
-  await ui.input({ key: 'name', text: 'boxed' }) // Enter in the name field
-  expect(w.toasts.at(-1)).toBe('Replaced boxed from your last draft (14 characters).')
-  await p($, 'boxed')
-  expect(w.fills.map(f => f.text)).toEqual(['in the box too'])
-  await ui.unmount()
-})
-
-test('Save draft refuses an empty name, no draft, a reserved name and 64 KiB', { options: LOCAL }, async ($, on) => {
-  const w = world(on, THREE)
-  await start($)
-  await w.clock.settle()
-  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  w.setBox('text')
-  await ui.press({ key: 'save' })
-  w.setBox('')
-  await ui.input({ key: 'name', text: 'x' })
-  w.setBox('text')
-  await ui.input({ key: 'name', text: 'List' })
-  w.setBox('x'.repeat(64 * 1024 + 1))
-  await ui.input({ key: 'name', text: 'big' })
-  expect(w.toasts).toEqual([
-    'Type a name for the draft first.',
-    'No draft to save. Type one in the prompt box first.',
-    'list is a /p subcommand, so /p could not reach it. Pick another name.',
-    '"big" is over 64 KiB, so it was not saved.',
-  ])
-  expect((await p($, 'list')).text).not.toContain('scratch')
-  await ui.unmount()
-})
-
-test('the Save draft row mounts on every surface', { options: LOCAL }, async ($, on) => {
-  const w = world(on, THREE)
-  await start($)
-  await w.clock.settle()
-  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
-    const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await ui.find({ type: 'Input', key: 'name' })).toBeDefined()
-    expect((await ui.find({ type: 'Button', key: 'save' }))?.props.label).toBe('Save draft')
-    await ui.unmount()
-  }
-})
-
-test('a folded draft is not saved from memory or from the pane', async ($, on) => {
+test('a folded draft is not saved from memory', async ($, on) => {
   const w = world(on, {})
   await start($)
   await w.clock.settle()
@@ -905,10 +693,5 @@ test('a folded draft is not saved from memory or from the pane', async ($, on) =
   await edit($, '', 0, 0, marker)
   await edit($, w.box(), 0, w.box().length, '/')
   expect((await p($, 'save x')).text).toContain(`Not saved: ${marker} hides`)
-  w.setBox(marker)
-  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  await ui.input({ key: 'name', text: 'x' })
-  expect(w.toasts.at(-1)).toContain(`Not saved: ${marker} hides`)
-  await ui.unmount()
   expect((await p($, 'list')).text).toBe('No prompts.')
 })

@@ -1,28 +1,20 @@
 import { expect, test } from 'claude-code/testing'
-import type { EngineInterface, ProcessRunInit, ProcessRunResult } from 'claude-code'
+import type { EngineInterface } from 'claude-code'
 import { syncRepo } from '../hooks/sync'
-import { fakeStore } from './fakes'
+import { type Answer, fakeRun, fakeStore } from './fakes'
 
 const repo = 'https://example.com/prompts.git'
 const opts = { repo, branch: 'main', dataDir: '/data', refreshHours: 24 }
 const HOUR = 3600_000
 
-// A recorded $.process.run; `answer` picks each call's result by its argv.
-function fake(store: Record<string, unknown> = {}, now = 10 * HOUR, answer: (argv: readonly string[]) => Partial<ProcessRunResult> | Error = () => ({})) {
-  const calls: { argv: readonly string[]; init?: ProcessRunInit }[] = []
+function fake(store: Record<string, unknown> = {}, now = 10 * HOUR, answer: Answer = () => ({})) {
+  const { run, calls, argvs } = fakeRun(answer)
   const $ = {
     store: fakeStore(store),
     clock: { now: async () => now },
-    process: {
-      run: async (argv: readonly string[], init?: ProcessRunInit) => {
-        calls.push({ argv, init })
-        const a = answer(argv)
-        if (a instanceof Error) throw a
-        return { exitCode: 0, stdout: '', stderr: '', ...a } as ProcessRunResult
-      },
-    },
+    process: { run },
   } as unknown as Pick<EngineInterface, 'store' | 'clock' | 'process'>
-  return { $, calls, argvs: () => calls.map(c => c.argv.join(' ')) }
+  return { $, calls, argvs }
 }
 
 test('first sync inits, fetches by URL and resets', async () => {
