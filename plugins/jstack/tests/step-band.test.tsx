@@ -141,11 +141,12 @@ test('the list is kept with the conversation', async ($, on) => {
 test('a kept value of another shape draws nothing, and a new list replaces it', async ($, on) => {
   world(on)
   let isBad = true
-  on('state.get', ($, e, next) => (isBad && e.key === 'board' ? { value: { value: { playbook: 'Bug fix', steps: [{ text: 'Fix', state: 'later' as never }], current: 0 }, version: 1 } } : next(e)))
+  on('state.get', ($, e, next) => (isBad && e.key === 'board' ? { value: { value: { playbook: 'Bug fix', steps: [{ text: 'Fix', state: 'later' as never }], current: 0 }, version: 0 } } : next(e)))
   const ui = await mount($, 'terminal')
   expect(await ui.find({ type: 'Text', text: /Bug fix/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
   await ui.unmount()
+  expect((await call($, { op: 'done', index: 1 })).result).toBe('step: no list yet; call set first')
   isBad = false
   expect((await set($)).result).toContain('Feature')
 })

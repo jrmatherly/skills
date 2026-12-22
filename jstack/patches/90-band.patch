@@ -498,7 +498,7 @@ index 38860eb..e88a2a8 100644
  Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
 diff --git a/tests/meter-band.test.tsx b/tests/meter-band.test.tsx
 new file mode 100644
-index 0000000..aac6f9a
+index 0000000..8bad98a
 --- /dev/null
 +++ b/tests/meter-band.test.tsx
 @@ -0,0 +1,548 @@
@@ -864,7 +864,7 @@ index 0000000..aac6f9a
 +  const { daemon } = world(on, { memory: MEMORY })
 +  await start($)
 +  daemon.isReplaced = true
-+  await mount($)
++  expect((await (await mount($)).find({ key: 'details' }))?.props.label).toBe('More')
 +  daemon.isReplaced = false
 +  expect((await (await mount($)).find({ key: 'details' }))?.props.label).toBe('More')
 +})
@@ -1051,7 +1051,7 @@ index 0000000..aac6f9a
 +  await ui.unmount()
 +})
 diff --git a/tests/step-band.test.tsx b/tests/step-band.test.tsx
-index 6fe6129..2113ee6 100644
+index 6fe6129..82c488b 100644
 --- a/tests/step-band.test.tsx
 +++ b/tests/step-band.test.tsx
 @@ -7,10 +7,15 @@ const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: fals
@@ -1157,7 +1157,7 @@ index 6fe6129..2113ee6 100644
  test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
    world(on)
    await call($, { op: 'set', playbook: 'F', steps: ['🐛'.repeat(7)] })
-@@ -172,12 +131,48 @@ test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
+@@ -172,12 +131,49 @@ test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
    const row = await ui.find({ type: 'Text', text: /^F/ })
    expect(row?.text).toBe('F · step 1/1 · 0 done: ' + '🐛'.repeat(7))
  })
@@ -1172,11 +1172,12 @@ index 6fe6129..2113ee6 100644
 +test('a kept value of another shape draws nothing, and a new list replaces it', async ($, on) => {
 +  world(on)
 +  let isBad = true
-+  on('state.get', ($, e, next) => (isBad && e.key === 'board' ? { value: { value: { playbook: 'Bug fix', steps: [{ text: 'Fix', state: 'later' as never }], current: 0 }, version: 1 } } : next(e)))
++  on('state.get', ($, e, next) => (isBad && e.key === 'board' ? { value: { value: { playbook: 'Bug fix', steps: [{ text: 'Fix', state: 'later' as never }], current: 0 }, version: 0 } } : next(e)))
 +  const ui = await mount($, 'terminal')
 +  expect(await ui.find({ type: 'Text', text: /Bug fix/ })).toBeUndefined()
 +  expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
 +  await ui.unmount()
++  expect((await call($, { op: 'done', index: 1 })).result).toBe('step: no list yet; call set first')
 +  isBad = false
 +  expect((await set($)).result).toContain('Feature')
 +})

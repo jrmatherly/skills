@@ -360,7 +360,7 @@ test('a draw whose calls are refused, as when the engine replaces it, does not t
   const { daemon } = world(on, { memory: MEMORY })
   await start($)
   daemon.isReplaced = true
-  await mount($)
+  expect((await (await mount($)).find({ key: 'details' }))?.props.label).toBe('More')
   daemon.isReplaced = false
   expect((await (await mount($)).find({ key: 'details' }))?.props.label).toBe('More')
 })
