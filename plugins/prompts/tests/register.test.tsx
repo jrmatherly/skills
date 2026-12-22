@@ -353,6 +353,9 @@ test('folded text is not saved as its marker', async ($, on) => {
   await w.clock.settle()
   for (const marker of ['[Pasted text #1 +60 lines]', '[...Truncated text #2 +530 lines...]'])
     expect((await p($, `save x before ${marker} after`)).text).toContain(`Not saved: ${marker} hides part of the text`)
+  // A name that can't be used is refused first, or the advice would name it
+  expect((await p($, 'save list [Pasted text #1 +60 lines]')).text).toContain('list is a /p subcommand')
+  expect((await p($, 'save !!! [Pasted text #1 +60 lines]')).text).toContain('no letters or digits')
   await p($, 'x')
   expect(w.fills).toEqual([])
 })

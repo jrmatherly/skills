@@ -167,9 +167,11 @@ async function statusText($: EngineInterface, cfg: Config): Promise<string> {
 const FOLDED = /\[(?:Pasted text|\.\.\.Truncated text) #\d+[^\]\n]*\]/
 
 async function save($: EngineInterface, cfg: Config, name: string, body: string, how = ''): Promise<{ text: string; isSaved: boolean }> {
+  const key = slug(name)
+  if (RESERVED.includes(key)) return { text: `${key} is a /p subcommand, so /p could not reach it. Pick another name.`, isSaved: false }
   const marker = body.match(FOLDED)?.[0]
-  if (marker) return { text: `Not saved: ${marker} hides part of the text, and the plugin can't read it from the box. Type /p save ${slug(name)} and a space, paste the whole text there, and press Enter.`, isSaved: false }
-  if (RESERVED.includes(slug(name))) return { text: `${slug(name)} is a /p subcommand, so /p could not reach it. Pick another name.`, isSaved: false }
+  // saveScratch refuses a name with no letters or digits
+  if (marker && key) return { text: `Not saved: ${marker} hides part of the text, and the plugin can't read it from the box. Type /p save ${key} and a space, paste the whole text there, and press Enter.`, isSaved: false }
   const saved = await saveScratch($, name, body)
   if ('error' in saved) return { text: saved.error, isSaved: false }
   await rebuildIndex($, cfg)
