@@ -41,10 +41,10 @@ function world(on: On, w: World = {}) {
   on('agent.spawn', () => ({ ...(spawned.shift() ?? { model: 'opus' }) }))
   on('turn.complete', () => ({ text: '' }))
   on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } })
-  const daemon: { down: boolean; whileLocal?: () => Promise<void> } = { down: w.daemonDown ?? false }
+  const daemon: { down: boolean; whileLocal?: () => Promise<void>; isReplaced?: boolean } = { down: w.daemonDown ?? false }
   let refusals = w.dashboardRefusals ?? 0
-  on('http.fetch', async ($, e) => { fetched.push(e.url); if (e.url.startsWith('http://127.0.0.1')) await daemon.whileLocal?.(); if (e.url.endsWith('/api/health')) { if (w.dashboardHangs) return new Promise<never>(() => {}); if (refusals-- > 0) return { deny: 'refused' } as never; if (w.dashboardOther) return { value: { status: 404, ok: false, headers: {}, text: '' } } } if (w.daemonHangs) return new Promise<never>(() => {}); return daemon.down ? ({ deny: 'refused' } as never) : { value: { status: 200, ok: true, headers: {}, text: '{}' } } })
-  on('clock.sleep', () => (daemon.whileLocal ? new Promise<never>(() => {}) : { value: undefined }))
+  on('http.fetch', async ($, e) => { fetched.push(e.url); if (daemon.isReplaced) return new Promise<never>(() => {}); if (e.url.startsWith('http://127.0.0.1')) await daemon.whileLocal?.(); if (e.url.endsWith('/api/health')) { if (w.dashboardHangs) return new Promise<never>(() => {}); if (refusals-- > 0) return { deny: 'refused' } as never; if (w.dashboardOther) return { value: { status: 404, ok: false, headers: {}, text: '' } } } if (w.daemonHangs) return new Promise<never>(() => {}); return daemon.down ? ({ deny: 'refused' } as never) : { value: { status: 200, ok: true, headers: {}, text: '{}' } } })
+  on('clock.sleep', () => (daemon.isReplaced ? ({ deny: 'the draw was replaced' } as never) : daemon.whileLocal ? new Promise<never>(() => {}) : { value: undefined }))
   on('ui.render', () => ({ type: 'Text', props: {}, children: ['below'] }))
   return { ran, toasts, saved, files, fetched, daemon }
 }
@@ -355,6 +355,14 @@ test('a probe that never answers still draws the band, as down', async ($, on) =
   const ui = await mount($)
   expect((await memoryButton(ui))?.text).toBe('Memory · down')
   expect((await ui.find({ key: 'details' }))?.props.label).toBe('More')
+})
+test('a draw whose calls are refused, as when the engine replaces it, does not take the band away from the next one', async ($, on) => {
+  const { daemon } = world(on, { memory: MEMORY })
+  await start($)
+  daemon.isReplaced = true
+  await mount($)
+  daemon.isReplaced = false
+  expect((await (await mount($)).find({ key: 'details' }))?.props.label).toBe('More')
 })
 test('Memory follows the config at click time: a local embed checkout and profile, the default port when none is recorded, and the kill switch', async ($, on) => {
   const { toasts, files } = world(on, { memory: '{"embedPackagePath":"/src/embed","daemonProfile":"lab","apiPort":9100}', details: true })

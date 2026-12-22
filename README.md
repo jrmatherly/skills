@@ -42,7 +42,7 @@ What the mod touches:
 
 - **Processes**, each started by a pick or a press: `pnpm check`; macOS `open` on Ponytail's board page and on the memory dashboard; and `uvx` or `uv`, which starts Hindsight's local dashboard.
 - **Files it reads:** Ponytail's `.ponytail-active` level flag, the session folder's `package.json`, Hindsight's `~/.hindsight/coding-agent.json`, and the dashboard's recorded port.
-- **Network:** when Hindsight's config exists, `/health` on the address it names (this machine, or your own server), at most once in 30 seconds while it answers and once in 5 while it doesn't. While it starts the dashboard, it also asks the dashboard's `/api/health` on this machine. No key is sent.
+- **Network:** when Hindsight's config exists, `/health` on the address it names (this machine, or your own server), about once in 30 seconds while it answers and once in 5 while it doesn't. While it starts the dashboard, it also asks the dashboard's `/api/health` on this machine. No key is sent.
 - **Models:** none. Its private tool `mcp__jstack__step` costs no model call.
 
 `claude plugin validate plugins/jstack` lists every call it can make.
