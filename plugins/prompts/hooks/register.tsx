@@ -1,4 +1,5 @@
 import type { EngineInterface, PromptEditInput, PromptOrigin, Register } from 'claude-code'
+import { registerBand } from './band'
 import { migrateScratch, namedId, removeClip, saveNamed } from './clips'
 import { bodyOf, config, type Config, counted, fillBox, filledCommand, fillReply, fire, FOLDED, index, isCommand, isDraft, project, rebuildIndex, refreshClips, RESERVED, resolve, rows, sendArgs, sync } from './core'
 import { expand, find, findTriggers, replaceTriggers } from './expand'
@@ -189,6 +190,7 @@ export const register: Register = (on, options) => {
   })
 
   registerPanel(on, cfg)
+  registerBand(on, cfg)
 
   // Terminal only: Desktop does not draw these rows (measured). The expansion happens on send.
   on('prompt.autocomplete', { token: /^;;/ }, async ($, e, next) => {

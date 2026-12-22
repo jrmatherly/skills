@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginState } from 'claude-code'
 import { addClip, clipTitle } from './clips'
-import { bodyOf, type Config, index, matching, notFilled, PANE, pick, project, rebuildIndex, refreshClips, rows, sync } from './core'
+import { ARGS, bodyOf, type Config, idOf, index, matching, notFilled, PANE, pick, project, rebuildIndex, refreshClips, rows, sync } from './core'
 import {
   canCreate, clipBox, clipOf, deleteClip, discard, type Draft, draftOf, editKey, emptyNewClip, isDirty, isReadOnly, keepDraft, NEW, newClipBox, newFrom,
   pathOf, pinClip, redraw, reopen, reopenClip, save, saveClip, storedEdits, takeMine, takeTheirs, typed, typedClip, typedNewClip,
@@ -20,9 +20,7 @@ const saving = atom({ plugin: 'prompts', key: 'saving' } as const, null)
 const SAVING = 'Saving… Approve the signature if your key asks for it.'
 const STALE = 'Another session changed this. Copy your text, then open it again.'
 const REACH = 'Press Ctrl+X, then Tab, to type here.'
-const ARGS = '$ARGUMENTS'
 
-const idOf = (x: PromptEntry) => `${x.source}:${x.ref ?? x.name}` // unique: paths, clipping ids and UUIDs are
 const entryOf = (id: string) => rows().find(r => idOf(r.x) === id)?.x
 const line = (x: PromptEntry, isShadowed: boolean) =>
   `${x.name} (${x.source})${x.description ? `: ${x.description}` : ''}${isShadowed ? ' (shadowed)' : ''}`

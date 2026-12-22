@@ -1,10 +1,11 @@
+import { atom, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, PromptFilled, PromptSubmitArgs } from 'claude-code'
 import { addClip, asEntry, type Clip, listClips } from './clips'
 import { expand, find, merge } from './expand'
 import { message, readLibrary, slug, type PromptEntry } from './library'
 import { listSnippets, snippetBody } from './snippetslab'
 import { syncRepo, type SyncResult, type SyncStatus } from './sync'
-import { countUse } from './uses'
+import { countUse, mostUsed } from './uses'
 
 export type Config = { repo: string; branch: string; folder: string; localDir: string; snippetslabFolder: string; refreshHours: number }
 export type Index = { entries: PromptEntry[]; shadowed: PromptEntry[]; errors: string[]; clips: Clip[] }
@@ -87,6 +88,19 @@ export async function refreshClips($: EngineInterface): Promise<void> {
   if (mine !== clipGeneration) return
   const named = clips.flatMap(c => asEntry(c) ?? []).sort((a, b) => (a.name < b.name ? -1 : 1))
   index = { ...merge([named, lists.library, lists.snippets]), errors: [...errors, ...lists.errors], clips }
+  await refreshBand($)
+}
+
+export const ARGS = '$ARGUMENTS'
+export const idOf = (x: PromptEntry) => `${x.source}:${x.ref ?? x.name}` // unique: paths, clipping ids and UUIDs are
+const band = atom({ plugin: 'prompts', key: 'band' } as const, { clips: 0, top: [] })
+
+// What the band draws, kept in state so that a draw reads no store.
+async function refreshBand($: EngineInterface): Promise<void> {
+  try {
+    const top = (await mostUsed($, index.entries, 4)).map(x => ({ id: idOf(x), name: x.name, takesText: x.body?.includes(ARGS) ?? false }))
+    await update($, band, () => ({ clips: index.clips.length, top }))
+  } catch {} // the row keeps what it showed
 }
 
 // The last part of the session's folder, the label a clipping carries.
@@ -95,7 +109,7 @@ export async function project($: EngineInterface): Promise<string> {
 }
 
 export function counted($: EngineInterface, name: string): void {
-  void countUse($, name).catch(() => {}) // only the order of a list depends on it
+  void countUse($, name).then(() => refreshBand($)).catch(() => {}) // only the order of a list depends on it
 }
 
 // Toasts a sync error once per new text, and rebuilds only when a sync landed or was forced.

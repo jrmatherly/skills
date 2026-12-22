@@ -4,7 +4,7 @@ A prompt library for Claude Code. It puts your saved prompts in the prompt box o
 
 - `/p <name>` fills the prompt box with a saved prompt.
 - `;;name` inside a prompt is replaced with the saved prompt when you send.
-- `/p` opens a panel where you use and edit your prompts and keep clippings.
+- `/p`, or a button above the prompt box, opens a panel where you use and edit your prompts and keep clippings.
 - `/p save` keeps text as a clipping.
 
 The prompts are yours. They come from a git repository or a local folder of Markdown files, from your named clippings, and from one SnippetsLab folder if you name one.
@@ -164,9 +164,18 @@ please ;;review
 - Text inside a fenced code block is still expanded.
 - Text that reaches the session from another session, a background task, or a relay is not expanded. Scheduled tasks and `/loop`, `claude -p` and Remote Control turns expand `;;name` like your own.
 
+### The row above the prompt box
+
+The plugin adds one row of buttons above the prompt box: **Prompts**, **Clippings** with the number you have, and up to four of your most used prompts.
+
+- **Prompts** and **Clippings** open the panel on that tab, even while Claude is working.
+- A prompt's button fills the prompt box, like **Use** in the panel. One that ends in `…` asks for the text for its `$ARGUMENTS` first.
+- A narrow window shows only the first two, and long names only where they fit.
+- Desktop often draws the row only once you type or send something in a new session.
+
 ### The panel
 
-`/p` with nothing after it opens a panel with two tabs, **Prompts** and **Clippings**.
+`/p` with nothing after it, or a button in the row above the prompt box, opens a panel with two tabs, **Prompts** and **Clippings**.
 
 **Prompts** lists every prompt, the ones you use most first.
 
@@ -177,6 +186,8 @@ please ;;review
 - **Sync** does what `/p sync` does.
 
 **Clippings** has a box to paste or type into. **Keep** saves it as a clipping: no name needed. Each clipping has **Insert**, which puts its text at the cursor in the prompt box, **Copy**, and **Open**. An open clipping saves as you type, and can be pinned to the top, turned into a prompt, or deleted.
+
+**Save from the chat.** In Desktop, select text in the conversation, right-click, and choose **Save to clippings**. On a code block with nothing selected, it saves the whole block.
 
 **Use never loses what is in the prompt box.** Text you had typed there is kept as a clipping first, and a pop-up says so. When the box holds a folded paste or an image, which the plugin can't read, nothing is filled and the pop-up says why.
 
@@ -230,7 +241,8 @@ The draft is kept in memory only. It is never written to disk, and it is gone wh
 | --- | --- | --- |
 | `/p <name>` and **Use** | After the app attaches to the session. Before that, `/p <name>` prints the prompt | Yes |
 | The panel | After the app attaches. Before that, `/p` prints the list | Yes |
-| `/p` while Claude is working | Waits for the turn to end | Runs at once |
+| `/p` while Claude is working | Waits for the turn to end. Use the buttons above the prompt box | Runs at once |
+| **Save to clippings** on a right-click | Yes | No such menu |
 | `;;name` on send | Yes, from the start of the session | Yes |
 | `/p send` and **Send** | Yes | Yes |
 | `;;` typeahead | Not drawn | Yes. It matches the start of a name, not aliases |

@@ -5,6 +5,7 @@ declare module 'claude-code' {
       tab: 'prompts' | 'clippings'
       open: { view: 'use' | 'edit' | 'new' | 'clip'; id: string } | null
       saving: string | null
+      band: { clips: number; top: { id: string; name: string; takesText: boolean }[] }
     }
   }
 }
