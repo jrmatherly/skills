@@ -1,9 +1,9 @@
 diff --git a/hooks/meter.tsx b/hooks/meter.tsx
 new file mode 100644
-index 0000000..b4e4850
+index 0000000..46fa350
 --- /dev/null
 +++ b/hooks/meter.tsx
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,347 @@
 +import { atom, read, update } from 'claude-code'
 +import type { EngineInterface, On } from 'claude-code'
 +
@@ -116,15 +116,13 @@ index 0000000..b4e4850
 +// since the draw also carries the engine's own row and a daemon that accepts but never
 +// answers must not hold both
 +let probed: { url: string; ok: boolean; at: number } | null = null
-+let probes = 0
 +async function serverUp($: EngineInterface, signal: AbortSignal, url: string): Promise<boolean> {
 +  const now = Date.now()
 +  if (probed && probed.url === url && now - probed.at < (probed.ok ? 30_000 : 5_000)) return probed.ok
-+  const probe = ++probes
 +  // Not shared between draws: when the engine replaces a draw, every call it made rejects
 +  const ok = await Promise.race([$.http.fetch(url).then(r => r.ok, () => false), $.clock.sleep(1000).then(() => false, () => false)])
-+  // So a replaced draw says nothing about the server, and a late answer must not replace a newer one
-+  if (probe === probes && !signal.aborted) probed = { url, ok, at: Date.now() }
++  // So a replaced draw says nothing about the server, and a late answer must not replace that of a later probe
++  if (!signal.aborted && (!probed || probed.at < now)) probed = { url, ok, at: now }
 +  return ok
 +}
 +type MemoryState = 'on' | 'off' | 'down' | 'n/a'
@@ -500,10 +498,10 @@ index 38860eb..e88a2a8 100644
  Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
 diff --git a/tests/meter-band.test.tsx b/tests/meter-band.test.tsx
 new file mode 100644
-index 0000000..bf89df1
+index 0000000..aac6f9a
 --- /dev/null
 +++ b/tests/meter-band.test.tsx
-@@ -0,0 +1,535 @@
+@@ -0,0 +1,548 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf, SessionUsage } from 'claude-code'
@@ -547,10 +545,10 @@ index 0000000..bf89df1
 +  on('agent.spawn', () => ({ ...(spawned.shift() ?? { model: 'opus' }) }))
 +  on('turn.complete', () => ({ text: '' }))
 +  on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } })
-+  const daemon: { down: boolean; whileLocal?: () => Promise<void>; isReplaced?: boolean } = { down: w.daemonDown ?? false }
++  const daemon: { down: boolean; whileLocal?: () => Promise<void>; isReplaced?: boolean; whileAsleep?: () => Promise<void> } = { down: w.daemonDown ?? false }
 +  let refusals = w.dashboardRefusals ?? 0
 +  on('http.fetch', async ($, e) => { fetched.push(e.url); if (daemon.isReplaced) return new Promise<never>(() => {}); if (e.url.startsWith('http://127.0.0.1')) await daemon.whileLocal?.(); if (e.url.endsWith('/api/health')) { if (w.dashboardHangs) return new Promise<never>(() => {}); if (refusals-- > 0) return { deny: 'refused' } as never; if (w.dashboardOther) return { value: { status: 404, ok: false, headers: {}, text: '' } } } if (w.daemonHangs) return new Promise<never>(() => {}); return daemon.down ? ({ deny: 'refused' } as never) : { value: { status: 200, ok: true, headers: {}, text: '{}' } } })
-+  on('clock.sleep', () => (daemon.isReplaced ? ({ deny: 'the draw was replaced' } as never) : daemon.whileLocal ? new Promise<never>(() => {}) : { value: undefined }))
++  on('clock.sleep', async () => { await daemon.whileAsleep?.(); return (daemon.isReplaced ? ({ deny: 'the draw was replaced' } as never) : daemon.whileLocal ? new Promise<never>(() => {}) : { value: undefined }) })
 +  on('ui.render', () => ({ type: 'Text', props: {}, children: ['below'] }))
 +  return { ran, toasts, saved, files, fetched, daemon }
 +}
@@ -869,6 +867,19 @@ index 0000000..bf89df1
 +  await mount($)
 +  daemon.isReplaced = false
 +  expect((await (await mount($)).find({ key: 'details' }))?.props.label).toBe('More')
++})
++test('draws that overlap while the daemon hangs still cache the answer', async ($, on) => {
++  const { fetched, daemon } = world(on, { memory: MEMORY, daemonHangs: true })
++  await start($)
++  // The first draw's wait ends only after a second draw, still waiting, has started its own probe
++  daemon.whileAsleep = async () => {
++    daemon.whileAsleep = () => new Promise<never>(() => {})
++    void mount($)
++    while (fetched.length < 2) await Promise.resolve()
++  }
++  await mount($)
++  expect((await memoryButton(await mount($)))?.text).toBe('Memory · down')
++  expect(fetched.length).toBe(2)
 +})
 +test('Memory follows the config at click time: a local embed checkout and profile, the default port when none is recorded, and the kill switch', async ($, on) => {
 +  const { toasts, files } = world(on, { memory: '{"embedPackagePath":"/src/embed","daemonProfile":"lab","apiPort":9100}', details: true })

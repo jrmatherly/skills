@@ -110,15 +110,13 @@ const isRemote = (c: MemoryConfig) => c.serverMode === 'self-hosted'
 // since the draw also carries the engine's own row and a daemon that accepts but never
 // answers must not hold both
 let probed: { url: string; ok: boolean; at: number } | null = null
-let probes = 0
 async function serverUp($: EngineInterface, signal: AbortSignal, url: string): Promise<boolean> {
   const now = Date.now()
   if (probed && probed.url === url && now - probed.at < (probed.ok ? 30_000 : 5_000)) return probed.ok
-  const probe = ++probes
   // Not shared between draws: when the engine replaces a draw, every call it made rejects
   const ok = await Promise.race([$.http.fetch(url).then(r => r.ok, () => false), $.clock.sleep(1000).then(() => false, () => false)])
-  // So a replaced draw says nothing about the server, and a late answer must not replace a newer one
-  if (probe === probes && !signal.aborted) probed = { url, ok, at: Date.now() }
+  // So a replaced draw says nothing about the server, and a late answer must not replace that of a later probe
+  if (!signal.aborted && (!probed || probed.at < now)) probed = { url, ok, at: now }
   return ok
 }
 type MemoryState = 'on' | 'off' | 'down' | 'n/a'
