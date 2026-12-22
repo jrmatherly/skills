@@ -28,6 +28,7 @@ Run on 2026-12-21 on Claude Code 2.1.354, in a terminal or with `claude -p`. Not
 | F8 | A SnippetsLab reply that is too long is reported as "returned no JSON" | The live server's 108,822-character reply was replaced by a notice | 2 |
 | F9 | The menus are guarded for a mobile app without `Select`. Every surface has had it since 2.1.325 or earlier | The type declarations | 3 |
 | F10 | A Claude Code release can break a mod without any commit here. A failed hook is skipped without a word to the person | CI runs only on a push to `main` or a pull request | 1 |
+| F11 | **The band vanishes for the rest of a session, or its Memory button says "down" while the server is up.** Found in Task 4 Step 1, and in `main` before this branch. The engine replaces a draw when a newer one starts, as `/p` causes, and every call the old draw made then rejects. The probe cached that as "down", or kept a rejected promise that every later draw awaited | Five sessions saving a 60-line prompt 14 times each: the band went in 1 of 3 on the branch and 2 of 2 on `main`. The log reads `hook failed closed: jstack`. In a sixth and seventh, on the branch and on `main`, "down" stayed for the last 11 of 14 commands, with 1 reply to 12 and 11 requests | 3a |
 
 ## Declined
 
@@ -75,23 +76,23 @@ First, so that Tasks 2 and 3 are checked against the Claude Code that is install
 
 **Interfaces:** `scripts/check-mod <plugin dir>` exits 0 when the mod validates, has no type error and passes its tests, else 1 with the reason on stderr. It needs `claude` and `jq`. `--no-types` is gone from both check scripts.
 
-- [ ] **Step 1: Apply**
+- [x] **Step 1: Apply**
 
 ```bash
 P=docs/superpowers/plans/2026-12-21-mods-refresh
 git apply --whitespace=nowarn $P/1-check.patch
 ```
 
-- [ ] **Step 2: Run** `scripts/check-prompts` and `scripts/check-jstack`. Expected: exit 0 from both, on the unchanged mods.
-- [ ] **Step 3: Prove that it can fail.** Append `const z: number = 'q'; void z` to `plugins/prompts/hooks/sync.ts` and run `scripts/check-prompts`. Expected: exit 1, naming `hooks/sync.ts` and `TS2322`. Undo the line.
-- [ ] **Step 4: Run** `shellcheck --severity=warning scripts/* .githooks/* .claude/hooks/* jstack/tests/*.sh`, `actionlint .github/workflows/check.yml` and `grep -rnE 'no-types|Refresh the mod types|check-jstack-types' . --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=superpowers`. Expected: no output from any.
-- [ ] **Step 5: Commit** `Type-check the mods in CI through claude plugin validate`.
+- [x] **Step 2: Run** `scripts/check-prompts` and `scripts/check-jstack`. Expected: exit 0 from both, on the unchanged mods.
+- [x] **Step 3: Prove that it can fail.** Append `const z: number = 'q'; void z` to `plugins/prompts/hooks/sync.ts` and run `scripts/check-prompts`. Expected: exit 1, naming `hooks/sync.ts` and `TS2322`. Undo the line.
+- [x] **Step 4: Run** `shellcheck --severity=warning scripts/* .githooks/* .claude/hooks/* jstack/tests/*.sh`, `actionlint .github/workflows/check.yml` and `grep -rnE 'no-types|Refresh the mod types|check-jstack-types' . --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=superpowers`. Expected: no output from any.
+- [x] **Step 5: Commit** `Type-check the mods in CI through claude plugin validate`.
 
 ### Task 2: `prompts` stops losing text
 
 **Files:** `plugins/prompts/`: `hooks/{register.tsx,library.ts,snippetslab.ts}`, three test files, `.claude-plugin/plugin.json`, `README.md`, `CHEATSHEET.md`.
 
-- [ ] **Step 1: Apply the tests and watch them fail.**
+- [x] **Step 1: Apply the tests and watch them fail.**
 
 ```bash
 git apply --whitespace=nowarn --include='plugins/prompts/tests/*' $P/2-prompts.patch
@@ -100,7 +101,7 @@ scripts/check-mod plugins/prompts
 
 Expected: 104 pass and 4 fail: the `p` registration, folded text, control characters in a description, and a reply cut for length.
 
-- [ ] **Step 2: Apply the rest.**
+- [x] **Step 2: Apply the rest.**
 
 ```bash
 git apply --whitespace=nowarn --exclude='plugins/prompts/tests/*' $P/2-prompts.patch
@@ -109,7 +110,7 @@ scripts/check-prompts
 
 Expected: exit 0.
 
-- [ ] **Step 3: Commit** `Run /p at once and refuse to save folded text`.
+- [x] **Step 3: Commit** `Run /p at once and refuse to save folded text`.
 
 ### Task 3: jstack keeps its step list with the conversation
 
@@ -117,7 +118,7 @@ Expected: exit 0.
 
 What it changes: the list is written with `lasts: 'transcript'` and checked by `toBoard` on every read. The `prompt.compose` hook is gone. After a compaction of the main conversation, a `classic.SessionStart` hook restates the list as added context. Step text is cleaned on the way in. The old stored lists are deleted at session start. The j-mode skill no longer tells the model to `set` again after `/branch`, which would now throw away the progress.
 
-- [ ] **Step 1: Apply the tests and watch them fail.**
+- [x] **Step 1: Apply the tests and watch them fail.**
 
 ```bash
 git apply --whitespace=nowarn --include='plugins/jstack/tests/*' $P/3-jstack.patch
@@ -126,7 +127,7 @@ scripts/check-mod plugins/jstack
 
 Expected: 52 pass and 6 fail.
 
-- [ ] **Step 2: Apply the rest and regenerate.**
+- [x] **Step 2: Apply the rest and regenerate.**
 
 ```bash
 git apply --whitespace=nowarn --exclude='plugins/jstack/tests/*' $P/3-jstack.patch
@@ -137,12 +138,21 @@ git diff --stat
 
 Expected: `sync-jstack` exits 0, and `git diff --stat` prints nothing. The patches then reproduce the generated tree.
 
-- [ ] **Step 3: Run** `claude plugin validate plugins/jstack | grep kept`. Expected: `state kept: jstack.board`.
-- [ ] **Step 4: Commit** `Keep the step list with the conversation, not in the store`.
+- [x] **Step 3: Run** `claude plugin validate plugins/jstack | grep kept`. Expected: `state kept: jstack.board`.
+- [x] **Step 4: Commit** `Keep the step list with the conversation, not in the store`.
+
+### Task 3a: The band survives a replaced draw (added while carrying out the plan)
+
+**Files:** `jstack/patches/90-band.patch`, and what it generates: `plugins/jstack/hooks/meter.tsx`, `tests/meter-band.test.tsx`. Also one word in `README.md`.
+
+- [x] Each draw makes its own `/health` probe. A replaced draw's answer isn't cached, and a refused timer can't throw. Commits `Keep the band when the engine replaces a draw` and `Cache the memory state when draws overlap`.
+- [x] Both tests failed before their fix. Live on the final code: six sessions, 78 commands, the band and "on" every time, with replaced draws in all six.
+
+The test kit can't replace a draw, so only the live run covers the `signal.aborted` check. `3-jstack.patch` holds Task 3 without this task.
 
 ### Task 4: Land it, and look at it live
 
-- [ ] **Step 1: Terminal**, with `claude --plugin-dir plugins/prompts --plugin-dir plugins/jstack`. All of these passed in the rehearsal:
+- [x] **Step 1: Terminal**, with `claude --plugin-dir plugins/prompts --plugin-dir plugins/jstack`. All of these passed in the rehearsal:
 
 | Do | Pass |
 | --- | --- |
@@ -153,7 +163,7 @@ Expected: `sync-jstack` exits 0, and `git diff --stat` prints nothing. The patch
 | `/rewind` to before the step was finished | The band shows step 1/2 |
 | `/clear` | The band has no step row |
 
-- [ ] **Step 2:** Run every step of `check.yml` locally, then `/code-review` on the branch.
+- [x] **Step 2:** Run every step of `check.yml` locally, then `/code-review` on the branch.
 - [ ] **Step 3:** Delete `docs/superpowers/plans/2026-12-21-mods-refresh/`. On the owner's go, open the pull request. Its run is the first of `check-mod` on Linux: if validate finds no planted error there, the job goes red and says so.
 - [ ] **Step 4: After "merge it":** `claude plugin marketplace update jrmatherly-skills`, then `claude plugin update` for `jstack@jrmatherly-skills` and `prompts@jrmatherly-skills`. The owner restarts Claude Code.
 - [ ] **Step 5: Desktop, not rehearsed.** In a Code tab session, repeat the first five rows of the table. Also look at whether the band draws its buttons before its text (anthropics/claude-code#113417), and whether the picker's filter field scrolls away with a long list (#118707). Both are upstream faults: record what you see, and change nothing here for them. Check that jstack's file in `~/.claude/plugins/store/` has no `steps:` key left. An older session that is still open can write one more, and the next start clears it.
