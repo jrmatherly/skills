@@ -16,7 +16,7 @@ View the prompts more easily, edit them, and have a place for ad-hoc text clippi
 
 ## Findings
 
-Measured on 2026-12-22. "Stream" means Desktop's own Claude Code build driven over stream-json, the way the app drives it. Nothing here was seen in the Desktop window itself: Task 1 does that.
+Measured on 2026-12-22. "Stream" means Desktop's own Claude Code build driven over stream-json, the way the app drives it. F1 to F19 were not seen in the Desktop window itself. F20 to F22 were, in Task 1's trial.
 
 | # | Finding | Evidence |
 | --- | --- | --- |
@@ -39,6 +39,9 @@ Measured on 2026-12-22. "Stream" means Desktop's own Claude Code build driven ov
 | F17 | **A press that awaits longer than 10 s is logged as a failed hook** (`ui.press did not answer within 10000ms`), although its work finishes. The test kit doesn't show it | Terminal, 14 s and 16 s processes |
 | F18 | **Saving inside the plugin's own copy can report success with nothing pushed.** A sync that lands between the commit and the push resets the copy, and `push HEAD` then says `Everything up-to-date` | Real git. In a worktree of its own, pushing the commit's hash, the same sync does no harm |
 | F19 | `Input` refuses a value with a control character other than tab and line breaks, and the whole pane goes blank | Test kit |
+| F20 | **In Desktop, Enter in a box of several lines submits it.** Shift+Enter adds a line | The owner, in the trial |
+| F21 | Desktop draws a button beside every `Input`, named by `submitLabel`. A **Save** of our own under the box makes two | The owner's screenshot |
+| F22 | **A box drawn again with the same `value` keeps what was typed**, so it doesn't empty after a submit. A new `key` empties it | The owner's screenshots, before and after the change |
 
 ## Decisions
 
@@ -55,6 +58,7 @@ The owner asked for this plan to be built from the recommendations he was shown,
 | D7 | What is typed in the panel is saved as it is typed | F8 |
 | D8 | SnippetsLab stays read-only | Decision 4 of the 2026-12-19 spec |
 | D9 | Each save works in a git worktree of its own, never in the copy that syncs reset | F18 |
+| D10 | Enter never publishes. In a library prompt's boxes it keeps the draft, and only the **Save** button commits and pushes | F20 |
 
 **Left out:** folders, tags, expiry, search inside clippings, pinned notes above the prompt box, syncing clippings between machines, and an option to hide the band row.
 
@@ -98,21 +102,23 @@ The owner asked for this plan to be built from the recommendations he was shown,
 
 The trial is `2026-12-22-prompts-panel/trial/` beside this plan. It passes `claude plugin test` on 2.1.353 and 2.1.355. Its prompts are samples, it never touches git, and it doesn't replace `/p`.
 
-- [ ] **Step 1: Load it.** In a Desktop Code tab session, load the `plugin-authoring` skill, then copy the trial to the mods folder the skill names, as `prompts-trial/`. It loads when the turn ends.
-- [ ] **Step 2: The owner looks**, and the results go in a table here:
+- [x] **Step 1: Load it.** In a Desktop Code tab session, load the `plugin-authoring` skill, then copy the trial to the mods folder the skill names, as `prompts-trial/`. It loads when the turn ends.
+- [x] **Step 2: The owner looks**, and the results go in a table here:
 
-| Do | Pass | If it fails |
-| --- | --- | --- |
-| Look above the prompt box | One row: Prompts, Clippings 0, sample-1 | Stop: the band is the only way in mid-turn |
-| Ask for something long. Press **Prompts** while Claude works | The panel opens before the turn ends | Stop: D2 falls |
-| In the panel, scroll to sample-19 | Bearable without a fixed header | Task 5 adds a second row of tabs at the end of the list |
-| **Clippings**: click the box, paste 60 lines, keep | One clipping, all 60 lines there when opened | Stop: F5 is terminal-only |
-| Open it, change a line in the middle, **Save**, Back, Open | A tall box, and the change is there | Task 5 edits by `$.process.run(['open', <file>])` instead |
-| Press Enter in the tall box, then Shift+Enter | Record what each does | The button label in Task 5 says which key saves |
-| Type steadily in the tall box for ten seconds | Nothing typed disappears | Stop: find what redraws it |
-| Select text in a reply, right-click | **Save to clippings** keeps it | Leave the right-click row out of Task 6 |
+| Do | Pass | If it fails | Result (2026-12-22) |
+| --- | --- | --- | --- |
+| Look above the prompt box | One row: Prompts, Clippings 0, sample-1 | Stop: the band is the only way in mid-turn | Pass |
+| Ask for something long. Press **Prompts** while Claude works | The panel opens before the turn ends | Stop: D2 falls | Pass, 4 s into a 30 s command |
+| In the panel, scroll to sample-19 | Bearable without a fixed header | Task 5 adds a second row of tabs at the end of the list | All 19 fit in his window without scrolling. No second row of tabs |
+| **Clippings**: click the box, paste 60 lines, keep | One clipping, all 60 lines there when opened | Stop: F5 is terminal-only | Pass. Every line he kept was in the store |
+| Open it, change a line in the middle, **Save**, Back, Open | A tall box, and the change is there | Task 5 edits by `$.process.run(['open', <file>])` instead | Pass, once **Save** was a single button (F21) |
+| Press Enter in the tall box, then Shift+Enter | Record what each does | The button label in Task 5 says which key saves | Enter saves, Shift+Enter adds a line (F20) |
+| Type steadily in the tall box for ten seconds | Nothing typed disappears | Stop: find what redraws it | Pass |
+| Select text in a reply, right-click | **Save to clippings** keeps it | Leave the right-click row out of Task 6 | Pass, the whole selection |
 
-- [ ] **Step 3: Stop for the owner's word.** Change this plan for anything he wants different. Then delete the mods folder copy and `~/.claude/plugins/store/prompts-trial_*.json`.
+The copy he tried last had one **Save** and a new `key` after each **Keep** (F21, F22). The `trial/` folder here is the first version.
+
+- [x] **Step 3: Stop for the owner's word.** Given 2026-12-22. Change this plan for anything he wants different. Then delete the mods folder copy and `~/.claude/plugins/store/prompts-trial_*.json`.
 
 ### Task 2: Clippings replace the scratchpad
 
@@ -281,11 +287,11 @@ export function mostUsed($: Store, entries: PromptEntry[], n: number): Promise<P
 - **Tabs:** `Prompts <n>`, `Clippings <n>`.
 - **Prompts:** the filter, then one row per prompt, most used first and then by name: name, description, **Use**, **Open**. Last, **New prompt** and **Sync**.
 - **Use:** fills the box. When the body has `$ARGUMENTS`, it opens the `use` view first: `Text to add` (3 rows), the prompt with the text in place, **Use**, **Send**, **Edit**, **Copy**.
-- **Edit and New prompt** (**Open** on a row): `Name`, `Description`, `Prompt` (12 rows), **Save**, **Use**, **Send**, **Copy**, **Delete**. Use, Send and Copy take the text as edited. Delete asks `Delete <name>?` with **Delete** and **Keep**.
+- **Edit and New prompt** (**Open** on a row): `Name`, `Description`, `Prompt` (12 rows), **Save**, **Use**, **Send**, **Copy**, **Delete**. The boxes' own buttons read `Keep draft` (`submitLabel`), and Enter does the same: it writes the edit to the store at once and pushes nothing (D10). Use, Send and Copy take the text as edited. Delete asks `Delete <name>?` with **Delete** and **Keep**.
 - **New prompt** saves to the repository when `repo` is set, else to `local_dir`. With neither, the button isn't drawn. A name that is empty, taken, in `RESERVED`, or `readme` (which the plugin never reads) is refused with the reason.
 - **Read only:** a SnippetsLab prompt, and any text holding a control character other than tab and line breaks (F19), show **Use** and **Copy** alone. Both use the original text.
 - **Unsaved edits** whose prompt is gone are listed first, marked `Not saved yet`.
-- **Clippings:** a 4-row box, `Paste or type anything. No name needed.`, then one row per clipping: title, `<project>, <age>`, **Insert**, **Copy**, **Open**. Open gives a 12-row box with **Insert**, **Copy**, **Pin** or **Unpin**, **Make it a prompt**, **Delete**.
+- **Clippings:** a 4-row box, `Paste or type anything. No name needed.`, whose own button reads `Keep` and which gets a new `key` after each one (F22), then one row per clipping: title, `<project>, <age>`, **Insert**, **Copy**, **Open**. Open gives a 12-row box whose own button reads `Save` and answers with the toast `Saved`, with **Insert**, **Copy**, **Pin** or **Unpin**, **Make it a prompt**, **Delete**.
 - **Changed elsewhere:** `This prompt changed on GitHub since you opened it. Your version is safe here and has not been sent.` with their text, **Keep mine**, **Use theirs**. Keep mine applies the edited fields to their file, so their other front matter stays. For a local folder: `changed on disk`.
 - **While saving:** `Saving… Approve the signature if your key asks for it.`
 - **In the terminal, while `e.props.isFocused` is false:** `Press Ctrl+X, then Tab, to type here.` (F4)
@@ -310,6 +316,7 @@ test('an edit survives closing the panel', ...)                            // in
 test('a redraw while typing loses nothing', ...)                           // change 'a', redraw, change 'ab', clock +400 ms: the box and the store hold 'ab'
 test('text typed during a save is still there after it', ...)              // on the new base, 'Not saved yet'
 test('an edit in another session is not overwritten, and mine stays in the box', ...)
+test('Enter in a prompt box keeps the draft and runs no git', ...)
 test('Save clears the edit; a failed save keeps it and shows why', ...)
 test('a prompt changed elsewhere offers both, and Keep mine saves over the new version', ...)   // the second save's base is the first answer's base
 test('Delete asks first', ...)
