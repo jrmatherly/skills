@@ -66,8 +66,9 @@ export async function updateClip($: Store, id: string, version: number, patch: {
   } catch (x) { return { error: `The clipping was not saved: ${message(x)}` } }
 }
 
-export async function removeClip($: Store, id: string): Promise<boolean> {
-  const { version } = await $.store.get(PREFIX + id, { isVersioned: true })
+// With `at`, only while the clipping stands at that version.
+export async function removeClip($: Store, id: string, at?: number): Promise<boolean> {
+  const version = at ?? (await $.store.get(PREFIX + id, { isVersioned: true })).version
   return version > 0 && (await $.store.delete(PREFIX + id, { ifVersion: version })).isDeleted
 }
 

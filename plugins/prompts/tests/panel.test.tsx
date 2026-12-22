@@ -482,6 +482,96 @@ test('Make it a prompt leaves an unfinished new prompt alone, and a clipping edi
   await ui.unmount()
 })
 
+test('a prompt opened again while its save runs stays one draft', { options: { repo: REPO } }, async ($, on) => {
+  const files: Record<string, string> = {}
+  const w = world(on, files)
+  const g = github(on, files, { 'review.md': 'Review' })
+  await begin($, w)
+  const ui = await show($)
+  const id = 'library:/data/library/review.md'
+  await ui.press({ key: `open:${id}` })
+  await typeIn(ui, await bodyBox(ui), 'one')
+  const release = g.holdPush()
+  await ui.press({ key: 'save' })
+  await w.clock.settle()
+  await ui.press({ key: 'back' })
+  await ui.press({ key: `open:${id}` })
+  await typeIn(ui, await bodyBox(ui), 'one two')
+  release()
+  await w.clock.settle()
+  await w.clock.advance(400)
+  expect(await says(ui, /^Another session/)).toBe(false)
+  expect(await value(ui, await bodyBox(ui))).toBe('one two')
+  expect(await w.store.get(`edit:${id}`)).toEqual(expect.objectContaining({ raw: 'one' }))
+  await ui.unmount()
+})
+
+test('a conflict still offers both after closing the panel and opening the prompt again', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES())
+  await begin($, w)
+  const ui = await show($)
+  await ui.press({ key: `open:${REVIEW}` })
+  await typeIn(ui, BODY, 'mine')
+  w.files['/prompts/review.md'] = 'theirs'
+  await ui.press({ key: 'save' })
+  await w.clock.settle()
+  await p($, '')
+  await ui.press({ key: `open:${REVIEW}` })
+  expect(await keys(ui)).toContain('theirs')
+  expect(await value(ui, await bodyBox(ui))).toBe('mine')
+  await ui.unmount()
+})
+
+test('text the store refused survives opening it again, and is stored once it can be', { options: LOCAL }, async ($, on) => {
+  const w = world(on, FILES())
+  await begin($, w)
+  await p($, 'save a one')
+  const { set } = w.store
+  const ui = await show($)
+  for (const [open, box, stored] of [[`open:${REVIEW}`, BODY, `edit:${REVIEW}`], ['open:clipping:named-a', 'clip:named-a', 'clip:named-a']] as const) {
+    await ui.press({ key: open })
+    w.store.set = (async () => { throw new Error('store is full') }) as typeof set
+    await typeIn(ui, box, 'mine')
+    await w.clock.advance(400)
+    expect(w.toasts.at(-1)).toMatch(/could not be kept|was not saved/)
+    await ui.press({ key: 'back' })
+    await ui.press({ key: open })
+    expect(await value(ui, box)).toBe('mine')
+    w.store.set = set
+    await ui.press({ key: 'back' })
+    await ui.press({ key: open })
+    expect(JSON.stringify(await w.store.get(stored))).toContain('mine')
+    await ui.press({ key: 'back' })
+  }
+  await ui.unmount()
+})
+
+test('Delete leaves a clipping another session has changed', async ($, on) => {
+  const w = world(on, {})
+  await begin($, w)
+  await p($, 'save a one')
+  const ui = await show($)
+  await ui.press({ key: 'open:clipping:named-a' })
+  await w.store.set('clip:named-a', { text: 'theirs', name: 'a', project: '', createdAt: 1 })
+  await ui.press({ key: 'delete' })
+  await ui.press({ key: 'delete:yes' })
+  expect(await w.store.get('clip:named-a')).toEqual(expect.objectContaining({ text: 'theirs' }))
+  expect(w.toasts.at(-1)).toContain('so it was not deleted')
+  await ui.unmount()
+})
+
+test('Sync says so each time the same pull fails', { options: { repo: REPO } }, async ($, on) => {
+  const w = world(on, {})
+  on('process.run', ($, e) => ({ value: { exitCode: e.argv.includes('fetch') ? 128 : 0, stdout: '', stderr: 'fatal: offline' } as never }))
+  await begin($, w)
+  expect(w.toasts).toHaveLength(1)
+  const ui = await show($)
+  await ui.press({ key: 'sync' })
+  await w.clock.settle()
+  expect(w.toasts).toEqual(['git fetch failed (128): fatal: offline', 'git fetch failed (128): fatal: offline'])
+  await ui.unmount()
+})
+
 test('a clipping is edited, pinned and deleted', async ($, on) => {
   const w = world(on, {})
   await begin($, w)

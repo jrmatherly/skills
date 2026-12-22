@@ -34,6 +34,7 @@ export type Draft = Kept & {
   isStale?: boolean
   isAsking?: boolean
   isMarked?: boolean // drawn as not saved yet
+  isUnkept?: boolean // the store refused the last write, so memory holds the only copy
   why?: string // why the last save did not go through
   theirs?: { raw: string | null; base: Base; isDelete: boolean }
 }
@@ -87,13 +88,17 @@ export async function draftOf($: EngineInterface, cfg: Config, key: string): Pro
   return d
 }
 
-// Before a box is opened: what is stored wins, so another session's edit and a newer file are seen.
+let sending: Draft | undefined // the one being saved
+
+// Before a box is opened: what is stored wins, so another session's edit and a newer file are seen. A draft that is being
+// saved, waits for an answer or could not be stored stays, or that would be lost.
 export async function reopen($: EngineInterface, key: string): Promise<void> {
   const d = drafts.get(key)
   if (!d) return
-  if (d.timer) await writeNow(d, () => writeEdit($, key, d))
+  if (d.timer || d.isUnkept) await keepDraft($, key, d)
   await d.busy
-  drafts.delete(key)
+  d.isAsking = false
+  if (d !== sending && !d.theirs && !d.isUnkept) drafts.delete(key)
 }
 
 export async function storedEdits($: EngineInterface): Promise<string[]> {
@@ -109,7 +114,11 @@ async function writeEdit($: EngineInterface, key: string, d: Draft): Promise<voi
       if (isSet) d.version = version
       else d.isStale = true
     } else if (d.version > 0 && (await $.store.delete(key, { ifVersion: d.version })).isDeleted) d.version = 0
-  } catch (x) { $.ui.toast(`Your edit could not be kept: ${clean(message(x))}`) }
+    d.isUnkept = false
+  } catch (x) {
+    d.isUnkept = true
+    $.ui.toast(`Your edit could not be kept: ${clean(message(x))}`)
+  }
   if (d.isStale || isNowDirty !== d.isMarked) {
     d.isMarked = isNowDirty
     redraw($)
@@ -155,21 +164,20 @@ function problem(key: string, e: Edit): string | undefined {
   return undefined
 }
 
-let isSaving = false
 type Done = { onStart: () => Promise<void>; onEnd: (went: 'saved' | 'closed' | 'kept') => Promise<void> }
 
 // Starts a save and returns: signing can take longer than the 10 s a press may (measured). A second one meanwhile does nothing.
 export function save($: EngineInterface, cfg: Config, key: string, d: Draft, isDelete: boolean, done: Done): void {
-  if (isSaving) return
+  if (sending) return
   d.why = isDelete ? undefined : problem(key, d.edit) ?? (d.edit.path && !isDirty(d.edit) ? 'Nothing has changed.' : undefined)
   if (d.why) return redraw($)
-  isSaving = true
+  sending = d
   void (async () => {
     let went: 'saved' | 'closed' | 'kept' = 'kept'
     try {
       await done.onStart()
       went = await run($, cfg, key, d, isDelete)
-    } catch (x) { d.why = clean(message(x)) } finally { isSaving = false }
+    } catch (x) { d.why = clean(message(x)) } finally { sending = undefined }
     if (d.why) $.ui.toast(`Not saved: ${d.why}`) // the panel may be closed by now
     await done.onEnd(went)
     redraw($)
@@ -200,7 +208,7 @@ async function run($: EngineInterface, cfg: Config, key: string, d: Draft, isDel
   $.ui.toast(`${isDelete ? 'Deleted' : 'Saved'} ${name}.${synced?.isBusy || synced?.error ? ' Press Sync to see it in the list.' : ''}`)
   if (sent.clip && !d.isStale) {
     // Edited since, the clipping holds text the prompt doesn't, so it stays.
-    if ((await getClip($, sent.clip.id))?.version === sent.clip.version) await removeClip($, sent.clip.id)
+    await removeClip($, sent.clip.id, sent.clip.version)
     await refreshClips($)
   }
   const isTypedOn = d.edit !== sent && textOf(d.edit) !== text // while the save ran
@@ -260,7 +268,7 @@ export async function takeTheirs($: EngineInterface, key: string, d: Draft): Pro
 
 // ---- Clippings ----
 
-export type ClipBox = Kept & { text: string; saved: string; version: number; isStale?: boolean; isAsking?: boolean }
+export type ClipBox = Kept & { text: string; saved: string; version: number; isStale?: boolean; isAsking?: boolean; isUnkept?: boolean }
 const clipBoxes = new Map<string, ClipBox>()
 
 export async function clipBox($: EngineInterface, id: string): Promise<ClipBox | undefined> {
@@ -277,6 +285,7 @@ async function writeClip($: EngineInterface, id: string, b: ClipBox): Promise<vo
   if (b.isStale || b.text === b.saved || !b.text.trim()) return // blank is not kept: the last text stays until Delete
   const text = b.text
   const r = await updateClip($, id, b.version, { text })
+  b.isUnkept = 'error' in r
   if ('error' in r) return $.ui.toast(clean(r.error))
   if ('isStale' in r) {
     b.isStale = true
@@ -288,9 +297,10 @@ async function writeClip($: EngineInterface, id: string, b: ClipBox): Promise<vo
 
 export async function reopenClip($: EngineInterface, id: string): Promise<void> {
   const b = clipBoxes.get(id)
-  if (b?.timer) await saveClip($, id, b)
+  if (b?.timer || b?.isUnkept) await saveClip($, id, b)
   await b?.busy
-  clipBoxes.delete(id)
+  if (b?.isUnkept) b.isAsking = false
+  else clipBoxes.delete(id)
 }
 export function typedClip($: EngineInterface, id: string, b: ClipBox, text: string): void {
   b.text = text
@@ -316,7 +326,7 @@ export async function deleteClip($: EngineInterface, id: string): Promise<void> 
   b?.timer?.cancel()
   await b?.busy
   clipBoxes.delete(id)
-  if (!(await removeClip($, id)) && (await getClip($, id))) $.ui.toast('Another session changed this clipping, so it was not deleted.')
+  if (!(await removeClip($, id, b?.version)) && (await getClip($, id))) $.ui.toast('Another session changed this clipping, so it was not deleted. Open it again to see it.')
   await refreshClips($)
 }
 

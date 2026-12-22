@@ -155,9 +155,9 @@ async function keepNew($: EngineInterface, v: string): Promise<void> {
 
 // Not awaited: a pull can take longer than the 10 s a press may.
 function startSync($: EngineInterface, cfg: Config): void {
-  void sync($, cfg, true).then(s => {
+  void sync($, cfg, true, true).then(s => {
     if (s.isBusy) $.ui.toast('Another session is syncing now. Try again in a minute.')
-    else if (!s.error) $.ui.toast(cfg.repo ? 'Synced.' : 'Read the prompts again.') // sync toasts a new error itself
+    else if (!s.error) $.ui.toast(cfg.repo ? 'Synced.' : 'Read the prompts again.') // sync toasts an error itself
     redraw($)
   }).catch(x => $.ui.toast(clean(String(x))))
 }

@@ -112,8 +112,8 @@ export function counted($: EngineInterface, name: string): void {
   void countUse($, name).then(() => refreshBand($)).catch(() => {}) // only the order of a list depends on it
 }
 
-// Toasts a sync error once per new text, and rebuilds only when a sync landed or was forced.
-export async function sync($: EngineInterface, cfg: Config, force = false): Promise<SyncResult> {
+// Toasts a sync error once per new text, or each time when a person pressed for it, and rebuilds only when a sync landed or was forced.
+export async function sync($: EngineInterface, cfg: Config, force = false, isPressed = false): Promise<SyncResult> {
   if (!cfg.repo) {
     if (force) await rebuildIndex($, cfg) // /p sync still rereads local_dir, the clippings and SnippetsLab
     return {}
@@ -127,7 +127,7 @@ export async function sync($: EngineInterface, cfg: Config, force = false): Prom
     status = { ...before, error: message(x) }
     await $.store.set('sync', status) // kept, so the next session compares against it and stays quiet
   }
-  if (status.error && status.error !== before.error) $.ui.toast(`${status.error}`)
+  if (status.error && (isPressed || status.error !== before.error)) $.ui.toast(`${status.error}`)
   if (force || status.lastSync !== before.lastSync) await rebuildIndex($, cfg)
   return status
 }
