@@ -30,7 +30,9 @@ async function blobAt($: Git, opts: RepoOpts, commit: string, path: string): Pro
   const r = await $.process.run(['git', '-C', library(opts), 'rev-parse', '--verify', '--quiet', `${commit}:${path}`], { env: GIT_ENV })
   return (r.exitCode === 0 && r.stdout.trim()) || null
 }
-const textOf = ($: Git, opts: RepoOpts, blob: string) => git($, library(opts), ['cat-file', 'blob', blob])
+function textOf($: Git, opts: RepoOpts, blob: string): Promise<string> {
+  return git($, library(opts), ['cat-file', 'blob', blob])
+}
 
 // The text comes from the blob whose hash is returned, so a save can tell whether the file has changed since.
 export async function openFromRepo($: Git, opts: RepoOpts, path: string): Promise<Opened | { error: string }> {

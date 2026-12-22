@@ -17,6 +17,9 @@ export const slug = (s: string): string =>
 
 // A control character makes the engine refuse the whole pane
 export const clean = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim()
+// The same for text of several lines: tabs and line breaks stay.
+export const cleanLines = (s: string) => s.replace(/\r\n?/g, '\n').replace(/[^\P{Cc}\t\n]/gu, ' ')
+export const hasControl = (s: string) => cleanLines(s) !== s.replace(/\r\n/g, '\n')
 
 const unquote = (v: string) => v.trim().replace(/^(["'])(.*)\1$/, '$2')
 
@@ -81,7 +84,7 @@ export function newPromptFile(to: PromptFields): { fileName: string; text: strin
   return { fileName, text: editPromptFile(fileName, '', to) }
 }
 
-const LIMITS = { maxDepth: 6, maxFiles: 2000, maxBytes: 256 * 1024 }
+export const LIMITS = { maxDepth: 6, maxFiles: 2000, maxBytes: 256 * 1024 }
 
 // `limits` is for tests; callers take the defaults.
 export async function readLibrary($: Pick<EngineInterface, 'fs'>, roots: string[], limits: Partial<typeof LIMITS> = {}): Promise<{ entries: PromptEntry[]; errors: string[]; capped?: string }> {

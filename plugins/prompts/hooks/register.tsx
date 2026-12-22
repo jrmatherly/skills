@@ -1,9 +1,9 @@
-import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PromptEditInput, PromptOrigin, Register } from 'claude-code'
 import { migrateScratch, namedId, removeClip, saveNamed } from './clips'
-import { bodyOf, config, type Config, filledCommand, fillReply, fire, FOLDED, index, isCommand, isDraft, matching, PANE, pick, rebuildIndex, RESERVED, resolve, rows, sendArgs, sync } from './core'
+import { bodyOf, config, type Config, counted, fillBox, filledCommand, fillReply, fire, FOLDED, index, isCommand, isDraft, project, rebuildIndex, refreshClips, RESERVED, resolve, rows, sendArgs, sync } from './core'
 import { expand, find, findTriggers, replaceTriggers } from './expand'
 import { message, slug, type PromptEntry } from './library'
+import { openPanel, registerPanel, resetPanel } from './panel'
 import type { SyncStatus } from './sync'
 
 // The draft the person last typed, kept here because typing a command over it empties the box before
@@ -29,8 +29,6 @@ const FROM_BOX = new Set<PromptOrigin['kind'] | undefined>([undefined, 'composer
 const README = 'https://github.com/jrmatherly/skills/tree/main/plugins/prompts'
 const SETUP = 'To add your prompts, run /plugin configure prompts@jrmatherly-skills, set repo or local_dir, then start a new session.'
 const setupHint = (cfg: Config) => (cfg.repo || cfg.localDir || cfg.snippetslabFolder ? [] : [SETUP])
-const query = atom({ plugin: 'prompts', key: 'query' } as const, '')
-const draftName = atom({ plugin: 'prompts', key: 'draftName' } as const, '')
 const shown = (text: string) => ({ text, isTextDisplayOnly: true as const })
 const split = (s: string): [string, string] => {
   const [, head = '', tail = ''] = s.trim().match(/^(\S*)\s*([\s\S]*)$/) ?? []
@@ -41,7 +39,7 @@ async function statusText($: EngineInterface, cfg: Config): Promise<string> {
   const s = ((await $.store.get('sync')) ?? {}) as SyncStatus
   const count = (source: string) => index.entries.filter(x => x.source === source).length
   return [
-    `clippings: ${index.clipCount}`,
+    `clippings: ${index.clips.length}`,
     `library: ${count('library')}`,
     ...(cfg.snippetslabFolder ? [`snippetslab: ${count('snippetslab')}`] : []),
     // the URL is left out: it can hold a token
@@ -53,17 +51,16 @@ async function statusText($: EngineInterface, cfg: Config): Promise<string> {
   ].join('\n')
 }
 
-async function save($: EngineInterface, cfg: Config, name: string, body: string, how = ''): Promise<{ text: string; isSaved: boolean }> {
+async function save($: EngineInterface, name: string, body: string, how = ''): Promise<string> {
   const key = slug(name)
-  if (RESERVED.includes(key)) return { text: `${key} is a /p subcommand, so /p could not reach it. Pick another name.`, isSaved: false }
+  if (RESERVED.includes(key)) return `${key} is a /p subcommand, so /p could not reach it. Pick another name.`
   const marker = body.match(FOLDED)?.[0]
   // saveNamed refuses a name with no letters or digits
-  if (marker && key) return { text: `Not saved: ${marker} hides part of the text, and the plugin can't read it from the box. Type /p save ${key} and a space, paste the whole text there, and press Enter.`, isSaved: false }
-  const project = (await $.session.root().catch(() => '')).split(/[\\/]/).filter(Boolean).at(-1) ?? ''
-  const saved = await saveNamed($, name, body, { project, createdAt: await $.clock.now() })
-  if ('error' in saved) return { text: saved.error, isSaved: false }
-  await rebuildIndex($, cfg)
-  return { text: `${saved.isReplaced ? 'Replaced' : 'Saved'} ${saved.name}${how}.`, isSaved: true }
+  if (marker && key) return `Not saved: ${marker} hides part of the text, and the plugin can't read it from the box. Type /p save ${key} and a space, paste the whole text there, and press Enter.`
+  const saved = await saveNamed($, name, body, { project: await project($), createdAt: await $.clock.now() })
+  if ('error' in saved) return saved.error
+  await refreshClips($)
+  return `${saved.isReplaced ? 'Replaced' : 'Saved'} ${saved.name}${how}.`
 }
 
 async function helpText($: EngineInterface): Promise<string> {
@@ -74,8 +71,6 @@ async function helpText($: EngineInterface): Promise<string> {
   return `The cheat sheet could not be read. See ${README}`
 }
 
-const line = (x: PromptEntry, isShadowed: boolean) =>
-  `${x.name} (${x.source})${x.description ? `: ${x.description}` : ''}${isShadowed ? ' (shadowed)' : ''}`
 // The command row draws markdown after a `prompts:` label on the first line, so that line is a plain count; then one bold heading per source and a bullet per prompt.
 const SOURCES = ['clipping', 'library', 'snippetslab'] as const
 const bullet = (x: PromptEntry, isShadowed: boolean) =>
@@ -92,25 +87,6 @@ function listText(): string {
   })].join('\n\n')
 }
 
-let isPicking = false // a second press would save twice
-
-async function saveDraft($: EngineInterface, cfg: Config, name: string): Promise<void> {
-  if (isPicking) return
-  isPicking = true
-  try {
-    if (!name.trim()) return $.ui.toast('Type a name for the draft first.')
-    const box = (await $.prompt.read()).text
-    const isBox = isDraft(box)
-    const body = isBox ? box : draft
-    if (!body) return $.ui.toast('No draft to save. Type one in the prompt box first.')
-    const saved = await save($, cfg, name, body, ` from ${isBox ? 'the prompt box' : 'your last draft'} (${[...body].length} characters)`)
-    $.ui.toast(`${saved.text}`)
-    if (saved.isSaved) await update($, draftName, () => '')
-  } finally {
-    isPicking = false
-  }
-}
-
 export const register: Register = (on, options) => {
   const cfg = config(options)
   on('session.start', async ($, e, next) => {
@@ -120,6 +96,7 @@ export const register: Register = (on, options) => {
       argumentHint: '[name] [text] | list | save | send | rm | sync | status | help',
       immediate: true, // queued until the turn ends, a fill would replace what was typed since (measured)
     })
+    await resetPanel($)
     // Side by side: rebuildIndex's generation counter keeps a slow first build from overwriting the sync's rebuild.
     void $.clock.now().then(now => migrateScratch($, now)).catch(x => $.ui.toast(`Your scratchpad prompts could not be moved to clippings: ${message(x)}`))
       .then(() => Promise.all([rebuildIndex($, cfg), sync($, cfg)])).catch(x => $.ui.toast(`${message(x)}`))
@@ -130,22 +107,18 @@ export const register: Register = (on, options) => {
     const [sub, rest] = split(e.args)
     const [name, text] = split(rest)
     switch (sub.toLowerCase()) {
-      case '': {
-        await update($, query, () => '')
-        if ((await $.ui.open({ id: PANE, title: 'Prompts', focus: true, closeOnEscape: true })).isPlaced) return {}
-        await $.ui.close({ id: PANE }) // left open, it would appear unasked once the app attaches
-        return shown(listText())
-      }
+      case '':
+        return (await openPanel($, cfg, { tab: 'prompts' })) ? {} : shown(listText())
       case 'save': {
         if (!name) return shown('Usage: `/p save <name> [text]`')
-        if (text.trim()) return shown((await save($, cfg, name, text)).text)
+        if (text.trim()) return shown(await save($, name, text))
         if (!draft) return shown('No draft to save. Usage: `/p save <name> [text]`')
-        return shown((await save($, cfg, name, draft, ` from your draft (${[...draft].length} characters)`)).text)
+        return shown(await save($, name, draft, ` from your draft (${[...draft].length} characters)`))
       }
       case 'rm': {
         if (!name) return shown('Usage: `/p rm <name>`')
         if (!(await removeClip($, namedId(name)))) return shown(`No clipping named ${name}.`)
-        await rebuildIndex($, cfg)
+        await refreshClips($)
         return shown(`Removed ${slug(name)}.`)
       }
       case 'sync': {
@@ -165,16 +138,19 @@ export const register: Register = (on, options) => {
         const found = await resolve($, cfg, name, text)
         if ('error' in found) return shown(found.error)
         if (isCommand(found.expansion)) {
-          const filled = await $.prompt.fill({ text: found.expansion, mode: 'replace' })
+          const filled = await fillBox($, found.expansion)
+          if (filled.isFilled) counted($, found.entry.name)
           return shown(filled.isFilled ? filledCommand(found.entry.name) : fillReply(filled, found.entry.name, found.expansion))
         }
         fire($, found.entry.name, sendArgs(found.entry.name, found.expansion))
+        counted($, found.entry.name)
         return shown(`Sent ${found.entry.name}.`)
       }
     }
     const found = await resolve($, cfg, sub, rest)
     if ('error' in found) return shown(found.error)
-    const filled = await $.prompt.fill({ text: found.expansion, mode: 'replace' })
+    const filled = await fillBox($, found.expansion)
+    if (filled.isFilled) counted($, found.entry.name)
     return shown(fillReply(filled, found.entry.name, found.expansion))
   }).catch(($, e, next) => shown(`/p failed: ${next.error.message ?? next.error.kind}`))
 
@@ -193,6 +169,7 @@ export const register: Register = (on, options) => {
       const body = await bodyOf($, entry, `;;${name}`)
       if ('error' in body) return $.ui.toast(body.error)
       bodies.set(name, expand(body.body, ''))
+      counted($, entry.name)
     }))
     if (unknown.length) $.ui.toast(`no prompt named ${unknown.join(', ')}`)
     return next({ ...e, text: replaceTriggers(e.text, bodies) })
@@ -211,38 +188,7 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Button, Input, Text } = $.ui.resolve(e)
-    const q = await read($, query)
-    const name = await read($, draftName)
-    const hits = matching(q)
-    return (
-      <Box flexDirection="column" gap={1}>
-        <Input key="q" autoFocus value={q} placeholder="Filter prompts" submitLabel="fill" onInput={v => update($, query, () => v)}
-          onSubmit={v => { const first = v.trim() ? matching(v)[0] : undefined; return first && pick($, first.x, false) }} />
-        <Box flexDirection="column" overflowY="scroll">
-          {!hits.length && <Text dimColor>{index.entries.length ? 'No prompt matches.' : 'No prompts.'}</Text>}
-          {hits.map(({ x, isShadowed }) => {
-            const id = `${x.source}:${x.ref ?? x.name}` // unique: paths, clipping ids and UUIDs are
-            return (
-              <Box flexDirection="row" justifyContent="space-between" gap={1}>
-                <Text>{line(x, isShadowed)}</Text>
-                <Box flexDirection="row" gap={1} flexShrink={0}>
-                  <Button key={`fill:${id}`} variant="primary" label={`Fill ${x.name}`} onPress={() => pick($, x, false)}>Fill</Button>
-                  <Button key={`send:${id}`} label={`Send ${x.name}`} onPress={() => pick($, x, true)}>Send</Button>
-                </Box>
-              </Box>
-            )
-          })}
-        </Box>
-        <Box flexDirection="row" gap={1}>
-          <Input key="name" value={name} placeholder="Name for the draft" submitLabel="save" onInput={v => update($, draftName, () => v)}
-            onSubmit={v => saveDraft($, cfg, v)} />
-          <Button key="save" label="Save draft" onPress={async () => saveDraft($, cfg, await read($, draftName))}>Save draft</Button>
-        </Box>
-      </Box>
-    )
-  })
+  registerPanel(on, cfg)
 
   // Terminal only: Desktop does not draw these rows (measured). The expansion happens on send.
   on('prompt.autocomplete', { token: /^;;/ }, async ($, e, next) => {

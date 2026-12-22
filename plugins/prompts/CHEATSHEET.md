@@ -8,7 +8,7 @@
 
 ## Commands
 
-- `/p` opens the picker.
+- `/p` opens the panel. In Desktop it waits until Claude has finished.
 - `/p <name> [text]` fills the prompt box with the prompt.
 - `/p send <name> [text]` sends the prompt as your own. One that starts with a slash command is filled instead: press Enter.
 - `/p save <name> [text]` saves the text, or your draft, as the clipping `<name>`.
@@ -27,11 +27,13 @@
 - An unknown name stays as typed, and a pop-up lists it. A slash command line is left alone.
 - A prompt that starts with a slash command, such as `/jstack:land`, belongs at the start of the box: fill it with `/p <name>`, then press Enter.
 
-## The picker
+## The panel
 
-- Type to filter. Enter fills the first row. **Fill** fills a row. **Send** sends it, or fills a slash-command prompt.
-- **Save draft** saves the prompt box, or your last draft, under the name next to it.
-- In the terminal, Esc closes the picker. In Desktop, close the tab with its ×.
+- **Prompts**: type to filter, and Enter uses the first row. **Use** fills the prompt box, after asking for the text when the prompt takes one. **Open** edits the prompt.
+- **Save** in an open prompt commits and pushes it, or writes the file in a local folder. Enter only keeps the draft.
+- **Clippings**: paste or type, then **Keep**. **Insert** puts one at the cursor.
+- What was in the prompt box when you press **Use** is kept in Clippings.
+- In the terminal, Esc closes the panel. In Desktop, close the tab with its ×.
 
 ## Save a draft
 
@@ -39,7 +41,7 @@ Typing `/p save` replaces the draft in the box, so the plugin remembers what you
 
 - Desktop: select all the text in the box, then type `/p save <name>`.
 - Terminal: press Ctrl+U until the box is empty, then type `/p save <name>`.
-- Either one: clear the box as above, run `/p`, type a name next to **Save draft**, and press it. In Desktop, when the picker tab is already open, it saves the box as it stands.
+- Either one, without a name: paste it into the box under **Clippings** in the panel.
 
 A sent prompt is no longer a draft. An up-arrow recall becomes one only when you edit it or clear it with Ctrl+U or Ctrl+W.
 
@@ -50,6 +52,7 @@ A sent prompt is no longer a draft. An up-arrow recall becomes one only when you
 - `library: cannot read <path>`: check the `folder` or `local_dir` option.
 - `snippetslab: not connected`: connect the MCP server named `snippetslab`.
 - `Not saved: [Pasted text …] hides part of the text`: type `/p save <name>` and a space, paste the whole text there, and press Enter.
+- `Not saved yet` next to a prompt: open it and press **Save** or **Discard**.
 - `No draft to save.`: type the draft first, or use `/p save <name> <text>`.
 
 Full guide: https://github.com/jrmatherly/skills/tree/main/plugins/prompts

@@ -1,12 +1,13 @@
 import type { EngineInterface, PluginOptions, PromptFilled, PromptSubmitArgs } from 'claude-code'
-import { asEntry, type Clip, listClips } from './clips'
+import { addClip, asEntry, type Clip, listClips } from './clips'
 import { expand, find, merge } from './expand'
 import { message, readLibrary, slug, type PromptEntry } from './library'
 import { listSnippets, snippetBody } from './snippetslab'
 import { syncRepo, type SyncResult, type SyncStatus } from './sync'
+import { countUse } from './uses'
 
 export type Config = { repo: string; branch: string; folder: string; localDir: string; snippetslabFolder: string; refreshHours: number }
-export type Index = { entries: PromptEntry[]; shadowed: PromptEntry[]; errors: string[]; clipCount: number }
+export type Index = { entries: PromptEntry[]; shadowed: PromptEntry[]; errors: string[]; clips: Clip[] }
 
 export const config = (o: PluginOptions): Config => ({
   repo: String(o.repo ?? ''),
@@ -24,7 +25,7 @@ export const refreshHours = (v: unknown): number => {
   return Number.isFinite(n) && n >= 0 ? n : REFRESH_HOURS
 }
 
-export let index: Index = { entries: [], shadowed: [], errors: [], clipCount: 0 }
+export let index: Index = { entries: [], shadowed: [], errors: [], clips: [] }
 
 let knownDataDir: string | undefined // fixed for the session; hookEnv also creates the folder each call
 export async function dataDir($: EngineInterface): Promise<string> {
@@ -34,7 +35,11 @@ export async function dataDir($: EngineInterface): Promise<string> {
   return (knownDataDir = dir)
 }
 
-async function loadIndex($: EngineInterface, cfg: Config): Promise<Index> {
+// What the clippings are merged with, kept so that a changed clipping needs no walk of the library.
+type Lists = { library: PromptEntry[]; snippets: PromptEntry[]; errors: string[] }
+let lists: Lists = { library: [], snippets: [], errors: [] }
+
+async function loadLists($: EngineInterface, cfg: Config): Promise<Lists> {
   const errors: string[] = []
   const roots = cfg.localDir ? [cfg.localDir] : []
   if (cfg.repo) {
@@ -46,16 +51,14 @@ async function loadIndex($: EngineInterface, cfg: Config): Promise<Index> {
     } catch (x) { errors.push(`library: ${message(x)}`) }
   }
   const none: { entries: PromptEntry[]; error?: string } = { entries: [] }
-  const [clips, library, snippets] = await Promise.all([
-    listClips($).catch((x): Clip[] => { errors.push(`clippings: ${message(x)}`); return [] }),
+  const [library, snippets] = await Promise.all([
     readLibrary($, roots),
     cfg.snippetslabFolder ? listSnippets($, cfg.snippetslabFolder).catch(x => ({ entries: [], error: message(x) })) : none,
   ])
   errors.push(...library.errors.map(e => `library: ${e}`))
   if (library.capped) errors.push(`library: ${library.capped}`)
   if (snippets.error) errors.push(`snippetslab: ${snippets.error}`)
-  const named = clips.flatMap(c => asEntry(c) ?? []).sort((a, b) => (a.name < b.name ? -1 : 1))
-  return { ...merge([named, library.entries, snippets.entries]), errors, clipCount: clips.length }
+  return { library: library.entries, snippets: snippets.entries, errors }
 }
 
 let generation = 0
@@ -69,8 +72,30 @@ export const filledCommand = (name: string) => `${name} starts with a slash comm
 // The latest rebuild to start wins, so a slow older one can't put back an index from before a save.
 export async function rebuildIndex($: EngineInterface, cfg: Config): Promise<void> {
   const mine = ++generation
-  const next = await loadIndex($, cfg)
-  if (mine === generation) index = next
+  const next = await loadLists($, cfg)
+  if (mine !== generation) return
+  lists = next
+  await refreshClips($)
+}
+
+let clipGeneration = 0
+
+export async function refreshClips($: EngineInterface): Promise<void> {
+  const mine = ++clipGeneration
+  const errors: string[] = []
+  const clips = await listClips($).catch((x): Clip[] => { errors.push(`clippings: ${message(x)}`); return [] })
+  if (mine !== clipGeneration) return
+  const named = clips.flatMap(c => asEntry(c) ?? []).sort((a, b) => (a.name < b.name ? -1 : 1))
+  index = { ...merge([named, lists.library, lists.snippets]), errors: [...errors, ...lists.errors], clips }
+}
+
+// The last part of the session's folder, the label a clipping carries.
+export async function project($: EngineInterface): Promise<string> {
+  return (await $.session.root().catch(() => '')).split(/[\\/]/).filter(Boolean).at(-1) ?? ''
+}
+
+export function counted($: EngineInterface, name: string): void {
+  void countUse($, name).catch(() => {}) // only the order of a list depends on it
 }
 
 // Toasts a sync error once per new text, and rebuilds only when a sync landed or was forced.
@@ -136,22 +161,58 @@ export function fire($: EngineInterface, name: string, args: PromptSubmitArgs): 
   void $.prompt.submit(args).then(r => { if (r.drop) fail(r.drop) }, x => fail(message(x)))
 }
 
-let isPicking = false // a second press while the first loads a body would send twice, or a save twice
+// What this plugin put in the box last: left as it was, it is no draft to keep.
+let lastFill = ''
 
-// A pane press fills or sends the entry's own body, so a shadowed row gives its own text, not the winner's.
-export async function pick($: EngineInterface, x: PromptEntry, isSend: boolean): Promise<void> {
-  if (isPicking) return
+export async function fillBox($: EngineInterface, text: string): Promise<PromptFilled> {
+  const filled = await $.prompt.fill({ text, mode: 'replace' })
+  if (filled.isFilled) lastFill = text
+  return filled
+}
+
+const IMAGE = /\[Image #\d+\]/
+
+// Keeps what a fill would replace. False when it can't be kept, and then nothing may be filled.
+async function keepBox($: EngineInterface, text: string): Promise<boolean> {
+  const held = (await $.prompt.read()).text
+  if (!held.trim() || held === lastFill || held === text) return true
+  const marker = (held.match(FOLDED) ?? held.match(IMAGE))?.[0]
+  if (marker) {
+    $.ui.toast(`Not filled: the prompt box holds ${marker}, which can't be kept as a clipping. Send it or clear it first.`)
+    return false
+  }
+  const kept = await addClip($, { text: held, project: await project($), createdAt: await $.clock.now() })
+  if ('error' in kept) {
+    $.ui.toast(`Not filled, because what is in the prompt box could not be kept. ${kept.error}`)
+    return false
+  }
+  await refreshClips($)
+  $.ui.toast('Kept what was in the box in Clippings.')
+  return true
+}
+
+let isPicking = false // a second press while the first runs would send twice
+
+// Fills or sends text that is already expanded. True when it was filled or handed over to be sent.
+export async function pick($: EngineInterface, name: string, text: string, isSend: boolean): Promise<boolean> {
+  if (isPicking) return false
   isPicking = true
   try {
-    const body = await bodyOf($, x)
-    if ('error' in body) return $.ui.toast(body.error)
+    const isSubmit = isSend && !isCommand(text)
+    if (!isSubmit && !(await keepBox($, text))) return false
     // Closed first: a focused pane holds the keys, which may refuse the fill as a dialog's.
     await $.ui.close({ id: PANE })
-    const text = expand(body.body, '')
-    if (isSend && !isCommand(text)) return fire($, x.name, sendArgs(x.name, text, 'Pressed Send on'))
-    const filled = await $.prompt.fill({ text, mode: 'replace' })
-    if (!filled.isFilled) $.ui.toast(pickNotice(filled, x.name, text))
-    else if (isSend) $.ui.toast(filledCommand(x.name))
+    if (isSubmit) fire($, name, sendArgs(name, text, 'Pressed Send on'))
+    else {
+      const filled = await fillBox($, text)
+      if (!filled.isFilled) {
+        $.ui.toast(pickNotice(filled, name, text))
+        return false
+      }
+      if (isSend) $.ui.toast(filledCommand(name))
+    }
+    counted($, name)
+    return true
   } finally {
     isPicking = false
   }
@@ -159,7 +220,7 @@ export async function pick($: EngineInterface, x: PromptEntry, isSend: boolean):
 
 // The live engine sends a refusal cause; the test kit strips a faked one, so the reply is tested here.
 type Filled = Pick<PromptFilled, 'isFilled' | 'refusal'>
-const notFilled = (filled: Filled, hint: string) =>
+export const notFilled = (filled: Filled, hint: string) =>
   filled.refusal === 'unanswered'
     ? 'The app did not confirm the fill.' // the text may have landed
     : `Not filled${filled.refusal ? ` (${filled.refusal})` : ''}. ${hint}`
