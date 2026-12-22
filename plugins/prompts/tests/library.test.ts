@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import type { EngineInterface, FsEntry } from 'claude-code'
-import { parseLibraryFile, readLibrary } from '../hooks/library'
+import { editPromptFile, newPromptFile, parseLibraryFile, type PromptFields, readLibrary } from '../hooks/library'
 
 test('front matter name, description, aliases win over the file name', () => {
   expect(parseLibraryFile('/r/x/Code Review.md', '---\nname: review\ndescription: Review the diff\naliases: [cr]\n---\nReview $ARGUMENTS'))
@@ -117,4 +117,46 @@ test('a file gone since the listing is skipped silently; another read error is r
 
 test('control characters and line breaks in a description become one space', () => {
   expect(parseLibraryFile('/r/bad.md', '---\ndescription: a\u001b[31mred\u0007\u009b\tb\n---\nB\u0007')).toEqual(expect.objectContaining({ description: 'a [31mred b', body: 'B\u0007' }))
+})
+
+const RAW = '---\ndescription: Land a PR with jstack: fix findings\naliases: [land]\nowner: me\n---\nBody\n'
+const same = { name: 'pr-land', description: 'Land a PR with jstack: fix findings', body: 'Body' }
+const read = (path: string, raw: string): PromptFields => {
+  const { name, description, body } = parseLibraryFile(path, raw)!
+  return { name, description, body: body! }
+}
+
+test('no change gives back the same bytes', () => {
+  expect(editPromptFile('pr-land.md', RAW, same)).toBe(RAW)
+  for (const raw of ['Body', '\uFEFF---  \r\nname: Code Review\r\n---\r\n\r\nBody\r\n\r\n', '', '---\nnot closed', 'a\r\nb\nc'])
+    expect(editPromptFile('x.md', raw, read('x.md', raw))).toBe(raw)
+})
+
+test('a body edit keeps every front matter line, known or not', () => {
+  expect(editPromptFile('pr-land.md', RAW, { ...same, body: 'New' })).toBe(RAW.replace('Body', 'New'))
+})
+
+test('a changed name or description changes that line alone, or adds it', () => {
+  expect(editPromptFile('pr-land.md', RAW, { ...same, description: 'Land it' })).toBe(RAW.replace('Land a PR with jstack: fix findings', 'Land it'))
+  expect(editPromptFile('pr-land.md', RAW, { ...same, name: 'Ship It' })).toBe(RAW.replace('---\n', '---\nname: ship-it\n'))
+  expect(editPromptFile('x.md', '---\nname: a\nname: b\n---\nB', { name: 'c', description: '', body: 'B' })).toBe('---\nname: a\nname: c\n---\nB')
+  expect(editPromptFile('pr-land.md', RAW, { ...same, description: '' })).toBe(RAW.replace(' Land a PR with jstack: fix findings', ''))
+})
+
+test('CRLF line ends and a missing front matter survive', () => {
+  const crlf = '---\r\ndescription: d\r\n---\r\n\r\nBody\r\n'
+  expect(editPromptFile('x.md', crlf, { name: 'x', description: 'e', body: 'one\ntwo' })).toBe('---\r\ndescription: e\r\n---\r\n\r\none\r\ntwo\r\n')
+  expect(editPromptFile('x.md', 'Body\n', { name: 'x', description: 'd', body: 'Body' })).toBe('---\ndescription: d\n---\nBody\n')
+})
+
+test('what is written reads back', () => {
+  for (const raw of [RAW, 'Body\n', '', '---\nname: a\n---'])
+    for (const description of ['"quoted"', "it's", '"', 'a: b', '', "'a' and 'b'"])
+      for (const body of ['New', '---\nx\n---\ny', '---', '', 'a\n\nb'])
+        expect(read('x.md', editPromptFile('x.md', raw, { name: 'n', description, body }))).toEqual({ name: 'n', description, body })
+})
+
+test('a new prompt is named by its slug', () => {
+  expect(newPromptFile({ name: 'My Prompt', description: '', body: 'x' })).toEqual({ fileName: 'my-prompt.md', text: 'x\n' })
+  expect(newPromptFile({ name: 'a', description: 'd', body: '---\nx' }).text).toBe('---\ndescription: d\n---\n---\nx\n')
 })
