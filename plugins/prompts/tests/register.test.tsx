@@ -351,7 +351,7 @@ test('folded text is not saved as its marker', async ($, on) => {
   const w = world(on, {})
   await start($)
   await w.clock.settle()
-  for (const marker of ['[Pasted text #1 +60 lines]', '[...Truncated text #2 +530 lines...]'])
+  for (const marker of ['[Pasted text #1 +60 lines]', '[...Truncated text #2 +530 lines...]', '[✦ Team setup guide #3 +40 lines]'])
     expect((await p($, `save x before ${marker} after`)).text).toContain(`Not saved: ${marker} hides part of the text`)
   // A name that can't be used is refused first, or the advice would name it
   expect((await p($, 'save list [Pasted text #1 +60 lines]')).text).toContain('list is a /p subcommand')
@@ -895,4 +895,20 @@ test('the Save draft row mounts on every surface', { options: LOCAL }, async ($,
     expect((await ui.find({ type: 'Button', key: 'save' }))?.props.label).toBe('Save draft')
     await ui.unmount()
   }
+})
+
+test('a folded draft is not saved from memory or from the pane', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  const marker = '[Pasted text #1]' // no line count
+  await edit($, '', 0, 0, marker)
+  await edit($, w.box(), 0, w.box().length, '/')
+  expect((await p($, 'save x')).text).toContain(`Not saved: ${marker} hides`)
+  w.setBox(marker)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.input({ key: 'name', text: 'x' })
+  expect(w.toasts.at(-1)).toContain(`Not saved: ${marker} hides`)
+  await ui.unmount()
+  expect((await p($, 'list')).text).toBe('No prompts.')
 })

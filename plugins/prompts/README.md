@@ -185,7 +185,7 @@ Typing `/p save <name>` in the prompt box replaces the draft that was there, so 
 - **Terminal.** The terminal's prompt box has no selection. Press Ctrl+U until the box is empty, then type `/p save <name>` and send.
 - **Either one.** Clear the box as above, run `/p`, type a name next to **Save draft**, and press it. In Desktop, when the picker tab is already open, it saves the box as it stands.
 
-**Folded text.** The box shows a long paste as `[Pasted text #1 +60 lines]`, and the middle of a very long text as `[...Truncated text #2 +530 lines...]`. The plugin can't read what a marker hides, so it doesn't save such a draft. Type `/p save <name>` and a space, paste the whole text there, and press Enter. A prompt that quotes such a marker as its own text is refused too: put that one in a file in your library.
+**Folded text.** The box shows a long paste as `[Pasted text #1 +60 lines]`, and the middle of a very long text as `[...Truncated text #2 +530 lines...]`. The prompt box gives the plugin only the marker, so it doesn't save such a draft. Type `/p save <name>` and a space, paste the whole text there, and press Enter. A prompt that quotes such a marker as its own text is refused too: put that one in a file in your library. An image can't be saved: its `[Image #1]` marker is saved as plain text.
 
 What counts as a draft:
 

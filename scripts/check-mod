@@ -1,12 +1,13 @@
 #!/bin/bash
 # Check the hooks module of one plugin (check-mod <plugin dir>): it validates,
-# has no type error, and passes its claude plugin test suite. check-jstack and
+# has no type error in hooks/ or tests/, and passes its claude plugin test suite. check-jstack and
 # check-prompts call it.
 set -uo pipefail
 dir="${1:?usage: check-mod <plugin dir>}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 die() { echo "check-mod: $dir: $*" >&2; exit 1; }
+command -v jq > /dev/null || die "jq: not found"
 
 # A copy of the mod's own folders: claude plugin test runs every *.test.ts(x) under
 # the folder, and jstack's upstream bun:test files cannot load in its sandbox

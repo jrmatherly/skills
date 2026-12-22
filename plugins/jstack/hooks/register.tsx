@@ -81,7 +81,7 @@ function apply(prev: Board | null, op: Op): Board | null {
   return normalize(prev.playbook, steps)
 }
 const list = async ($: EngineInterface): Promise<Board | null> => toBoard(await read($, board))
-// shortcut: one-off cleanup of the lists that builds before 2026-12 stored, one key per session; delete after 2027-03
+// shortcut: one-off cleanup of the lists that builds before 2026-12-22 stored, one key per session; delete after 2027-03
 async function dropStoredLists($: EngineInterface): Promise<void> {
   const old = (await $.store.keys()).filter(k => k.startsWith('steps:'))
   await Promise.all(old.map(k => $.store.delete(k)))
@@ -113,7 +113,7 @@ export const register: Register = on => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // These three reset $.state; the engine brings the list back itself (lasts), the meter is re-read
+  // These three reset $.state. The engine brings the list back after a resume or a fork (lasts); the meter is re-read here
   on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, async ($, e, next) => {
     await syncMeter($, e.source === 'clear')
     return next(e)

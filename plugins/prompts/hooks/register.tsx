@@ -163,8 +163,9 @@ async function statusText($: EngineInterface, cfg: Config): Promise<string> {
   ].join('\n')
 }
 
-// The box folds a long paste, or the middle of a long text, into a marker, and no hook sees what it hides (anthropics/claude-code#115423).
-const FOLDED = /\[(?:Pasted text|\.\.\.Truncated text) #\d+[^\]\n]*\]/
+// The box folds a long paste, or the middle of a long text, into a marker. No hook sees a folded paste before it is sent
+// (anthropics/claude-code#115423), and the draft kept here is the box as folded.
+const FOLDED = /\[(?:Pasted text|✦ Team setup guide|\.\.\.Truncated text) #\d+[^\]\n]*\]/
 
 async function save($: EngineInterface, cfg: Config, name: string, body: string, how = ''): Promise<{ text: string; isSaved: boolean }> {
   const key = slug(name)

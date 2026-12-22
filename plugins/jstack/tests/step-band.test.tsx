@@ -171,6 +171,12 @@ test('control characters and line breaks in a step become one space, so the band
     await ui.unmount()
   }
 })
+test('an added step is cleaned too', async ($, on) => {
+  world(on)
+  await call($, { op: 'set', playbook: 'F', steps: ['One'] })
+  await call($, { op: 'add', text: 'a\u0007b' })
+  expect((await call($, { op: 'show' })).result).toBe('F\n1. [ ] One\n2. [ ] a b')
+})
 test('session.start clears the lists an older build stored, and nothing else', async ($, on) => {
   const saved = world(on, new Map<string, unknown>([['steps:S1', {}], ['steps:S2', {}], ['details', true]]))
   on('tool.register', ($, e) => ({ value: { tool: 'mcp__jstack__' + e.name } }))

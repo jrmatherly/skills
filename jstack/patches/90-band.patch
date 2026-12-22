@@ -352,7 +352,7 @@ index 0000000..46fa350
 +  }).catch(($, e, next) => next(e))
 +}
 diff --git a/hooks/register.tsx b/hooks/register.tsx
-index 80335ea..8d96156 100644
+index 80335ea..fd859f7 100644
 --- a/hooks/register.tsx
 +++ b/hooks/register.tsx
 @@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
@@ -401,7 +401,7 @@ index 80335ea..8d96156 100644
 -  const raw = await $.store.get(await key($))
 -  await update($, board, () => toBoard(raw))
 +const list = async ($: EngineInterface): Promise<Board | null> => toBoard(await read($, board))
-+// shortcut: one-off cleanup of the lists that builds before 2026-12 stored, one key per session; delete after 2027-03
++// shortcut: one-off cleanup of the lists that builds before 2026-12-22 stored, one key per session; delete after 2027-03
 +async function dropStoredLists($: EngineInterface): Promise<void> {
 +  const old = (await $.store.keys()).filter(k => k.startsWith('steps:'))
 +  await Promise.all(old.map(k => $.store.delete(k)))
@@ -419,7 +419,7 @@ index 80335ea..8d96156 100644
  
 -  // These three reset $.state (interface page, "Keep state"); a compaction does not,
 -  // and reloading there would put a stale store copy over the live list
-+  // These three reset $.state; the engine brings the list back itself (lasts), the meter is re-read
++  // These three reset $.state. The engine brings the list back after a resume or a fork (lasts); the meter is re-read here
    on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, async ($, e, next) => {
 -    await load($)
 +    await syncMeter($, e.source === 'clear')
@@ -498,10 +498,10 @@ index 38860eb..e88a2a8 100644
  Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
 diff --git a/tests/meter-band.test.tsx b/tests/meter-band.test.tsx
 new file mode 100644
-index 0000000..8bad98a
+index 0000000..298d378
 --- /dev/null
 +++ b/tests/meter-band.test.tsx
-@@ -0,0 +1,548 @@
+@@ -0,0 +1,556 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf, SessionUsage } from 'claude-code'
@@ -1050,8 +1050,16 @@ index 0000000..8bad98a
 +  expect(at('Feature · step 1/1') >= 0 && at('Feature · step 1/1') < at('context 38%') && at('context 38%') < at('$0.42') && at('$0.42') < at('"below"')).toBe(true)
 +  await ui.unmount()
 +})
++for (const source of ['resume', 'fork'] as const)
++  test(`after a ${source} the band has its menus and Memory button`, async ($, on) => {
++    world(on, { memory: MEMORY })
++    await $.classic.SessionStart({ source })
++    const ui = await mount($)
++    expect(await ui.find({ key: 'actions' })).toBeDefined()
++    expect((await memoryButton(ui))?.text).toBe('Memory · on')
++  })
 diff --git a/tests/step-band.test.tsx b/tests/step-band.test.tsx
-index 6fe6129..82c488b 100644
+index 6fe6129..59ea351 100644
 --- a/tests/step-band.test.tsx
 +++ b/tests/step-band.test.tsx
 @@ -7,10 +7,15 @@ const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: fals
@@ -1157,7 +1165,7 @@ index 6fe6129..82c488b 100644
  test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
    world(on)
    await call($, { op: 'set', playbook: 'F', steps: ['🐛'.repeat(7)] })
-@@ -172,12 +131,49 @@ test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
+@@ -172,12 +131,55 @@ test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
    const row = await ui.find({ type: 'Text', text: /^F/ })
    expect(row?.text).toBe('F · step 1/1 · 0 done: ' + '🐛'.repeat(7))
  })
@@ -1205,6 +1213,12 @@ index 6fe6129..82c488b 100644
 +    expect(await ui.find({ type: 'Text', text: 'Fea ture · step 1/2 · 0 done: a [31mred b' })).toBeDefined()
 +    await ui.unmount()
 +  }
++})
++test('an added step is cleaned too', async ($, on) => {
++  world(on)
++  await call($, { op: 'set', playbook: 'F', steps: ['One'] })
++  await call($, { op: 'add', text: 'a\u0007b' })
++  expect((await call($, { op: 'show' })).result).toBe('F\n1. [ ] One\n2. [ ] a b')
 +})
 +test('session.start clears the lists an older build stored, and nothing else', async ($, on) => {
 +  const saved = world(on, new Map<string, unknown>([['steps:S1', {}], ['steps:S2', {}], ['details', true]]))

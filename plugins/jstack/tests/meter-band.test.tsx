@@ -546,3 +546,11 @@ test('the step row draws above the meter, and the band below comes last', async 
   expect(at('Feature · step 1/1') >= 0 && at('Feature · step 1/1') < at('context 38%') && at('context 38%') < at('$0.42') && at('$0.42') < at('"below"')).toBe(true)
   await ui.unmount()
 })
+for (const source of ['resume', 'fork'] as const)
+  test(`after a ${source} the band has its menus and Memory button`, async ($, on) => {
+    world(on, { memory: MEMORY })
+    await $.classic.SessionStart({ source })
+    const ui = await mount($)
+    expect(await ui.find({ key: 'actions' })).toBeDefined()
+    expect((await memoryButton(ui))?.text).toBe('Memory · on')
+  })

@@ -116,5 +116,5 @@ test('a file gone since the listing is skipped silently; another read error is r
 })
 
 test('control characters and line breaks in a description become one space', () => {
-  expect(parseLibraryFile('/r/bad.md', '---\ndescription: a\u001b[31mred\u0007\tb\n---\nB\u0007')).toEqual(expect.objectContaining({ description: 'a [31mred b', body: 'B\u0007' }))
+  expect(parseLibraryFile('/r/bad.md', '---\ndescription: a\u001b[31mred\u0007\u009b\tb\n---\nB\u0007')).toEqual(expect.objectContaining({ description: 'a [31mred b', body: 'B\u0007' }))
 })
