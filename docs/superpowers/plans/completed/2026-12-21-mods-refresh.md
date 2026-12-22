@@ -165,6 +165,16 @@ The test kit can't replace a draw, so only the live run covers the `signal.abort
 
 - [x] **Step 2:** Run every step of `check.yml` locally, then `/code-review` on the branch.
 - [x] **Step 3:** Delete `docs/superpowers/plans/2026-12-21-mods-refresh/`. On the owner's go, open the pull request. Its run is the first of `check-mod` on Linux: if validate finds no planted error there, the job goes red and says so.
-- [ ] **Step 4: After "merge it":** `claude plugin marketplace update jrmatherly-skills`, then `claude plugin update` for `jstack@jrmatherly-skills` and `prompts@jrmatherly-skills`. The owner restarts Claude Code.
-- [ ] **Step 5: Desktop, not rehearsed.** In a Code tab session, repeat the first five rows of the table. Also look at whether the band draws its buttons before its text (anthropics/claude-code#113417), and whether the picker's filter field scrolls away with a long list (#118707). Both are upstream faults: record what you see, and change nothing here for them. Check that jstack's file in `~/.claude/plugins/store/` has no `steps:` key left. An older session that is still open can write one more, and the next start clears it.
-- [ ] **Step 6:** Move this plan to `completed/` with an Outcome section that holds the Desktop result. The local copies that nothing reads now can go: `~/.cache/jstack/` and the git-ignored `jstack/types/`.
+- [x] **Step 4: After "merge it":** `claude plugin marketplace update jrmatherly-skills`, then `claude plugin update` for `jstack@jrmatherly-skills` and `prompts@jrmatherly-skills`. The owner restarts Claude Code.
+- [x] **Step 5 (replaced, see Outcome): Desktop, not rehearsed.** In a Code tab session, repeat the first five rows of the table. Also look at whether the band draws its buttons before its text (anthropics/claude-code#113417), and whether the picker's filter field scrolls away with a long list (#118707). Both are upstream faults: record what you see, and change nothing here for them. Check that jstack's file in `~/.claude/plugins/store/` has no `steps:` key left. An older session that is still open can write one more, and the next start clears it.
+- [x] **Step 6:** Move this plan to `completed/` with an Outcome section that holds the Desktop result. The local copies that nothing reads now can go: `~/.cache/jstack/` and the git-ignored `jstack/types/`.
+
+## Outcome
+
+Closed on 2026-12-22. The work merged as jrmatherly/skills#27 (`9543a63`), and both plugins were updated on the owner's Mac.
+
+- **`immediate: true` has no effect in Desktop.** There, `/p` still waits for the turn to end. Task 2's fix for F1 works in the terminal only. The panel plan (`2026-12-22-prompts-panel.md`, finding F1) measured this and added buttons that work mid-turn.
+- **The five-row Desktop check in Task 4 Step 5 was not run.** The panel plan replaced the picker that it tested, and has its own Desktop check. The two upstream faults named in that step were not looked at here.
+- **jstack's store is clean.** On 2026-12-22 it held two settings and no `steps:` key.
+- **One declined idea was built after all.** "Copying features from the five repositories studied" misread what the owner had asked for. The panel plan covers it.
+- **Leftovers deleted:** `~/.cache/jstack/` and `jstack/types/`, with the `.gitignore` and `CLAUDE.md` lines that named the second.

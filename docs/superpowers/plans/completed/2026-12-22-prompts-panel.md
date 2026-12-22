@@ -367,12 +367,23 @@ test('right-click on neither adds no row', ...)
 
 - [x] **Step 1: Terminal**, `claude --plugin-dir plugins/prompts` in `tmux`, with `HINDSIGHT_DISABLE_HOOKS=1` and `repo` set to a scratch repository: use, edit, save, a save behind another clone, keep a 60-line clipping, close and reopen mid-edit, and open the panel from the band mid-turn.
 - [x] **Step 2:** Run every step of `.github/workflows/check.yml` locally, then `/simplify` and `/code-review` on the branch.
-- [ ] **Step 3:** On the owner's go, open the pull request. (`docs/superpowers/plans/2026-12-22-prompts-panel/`, the trial, is deleted.)
-- [ ] **Step 4: On "merge it":** squash-merge, delete the branch, `claude plugin marketplace update jrmatherly-skills`, `claude plugin update prompts@jrmatherly-skills`. The owner restarts Claude Code.
+- [x] **Step 3:** On the owner's go, open the pull request. (`docs/superpowers/plans/2026-12-22-prompts-panel/`, the trial, is deleted.)
+- [x] **Step 4: On "merge it":** squash-merge, delete the branch, `claude plugin marketplace update jrmatherly-skills`, `claude plugin update prompts@jrmatherly-skills`. The owner restarts Claude Code.
 - [ ] **Step 5: Desktop, with the owner:** the band row in a new session and after the first message, a prompt used mid-turn, text typed by hand and then **Use** (it must appear in Clippings), one real edit saved to his repository (does the signing agent ask, and does the panel wait for it?), and a right-click clipping.
-- [ ] **Step 6: Close both plans.** Move this one to `completed/` with an Outcome section. Close `2026-12-21-mods-refresh.md` too: tick Step 4, and record under Outcome that `immediate: true` does nothing in Desktop (F1), that the `steps:` keys are gone from jstack's store (0 on 2026-12-22), and that its five-row Desktop check was replaced by this plan. Its leftover copies go: `~/.cache/jstack/` and `jstack/types/`.
-- [ ] **Step 7:** Tell the owner what this changes elsewhere: the table in his prompts repository's README goes stale when he adds or renames a prompt in the panel, and his own clone of it needs a pull after a save.
+- [x] **Step 6: Close both plans.** Move this one to `completed/` with an Outcome section. Close `2026-12-21-mods-refresh.md` too: tick Step 4, and record under Outcome that `immediate: true` does nothing in Desktop (F1), that the `steps:` keys are gone from jstack's store (0 on 2026-12-22), and that its five-row Desktop check was replaced by this plan. Its leftover copies go: `~/.cache/jstack/` and `jstack/types/`.
+- [x] **Step 7:** Tell the owner what this changes elsewhere: the table in his prompts repository's README goes stale when he adds or renames a prompt in the panel, and his own clone of it needs a pull after a save.
 
 ## How to run it
 
 Inline, one session. Tasks 2 to 6 build on each other's types in one small plugin, and Task 1 can change what follows.
+
+## Outcome
+
+Closed on 2026-12-22. The panel merged as jrmatherly/skills#28 (`ed040eb`), and a fix to the band row as jrmatherly/skills#29 (`f1325f8`).
+
+- **Task 6's 80-column rule is gone.** A normal Desktop window is narrower than 80 `bodyColumns`, so the most-used prompts never showed there. Since #29, each button shows when its name fits.
+- **A real edit saved from the panel in Desktop.** It reached the owner's prompts repository as signed commits.
+- **The wait for a signature was never seen.** 1Password signed without asking, so the panel's `Saving…` message for that case is covered by tests only.
+- **Text kept on Use, and the right-click clipping:** the owner reported only that he deleted the test clippings afterwards. The store held none when it was checked.
+- **The most-used buttons show at the owner's usual width.** He confirmed it in Desktop after #29.
+- **Not confirmed: a press on a most-used button while Claude works, in the Desktop window.** Finding F2 measured a mid-turn press over stream-json only. Step 5 stays unticked for this.
