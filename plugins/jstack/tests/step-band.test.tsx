@@ -7,10 +7,15 @@ const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: fals
 function world(on: On, saved = new Map<string, unknown>()) {
   on('store.get', ($, e) => ({ value: saved.get(e.key) }))
   on('store.set', ($, e) => { saved.set(e.key, e.value); return { value: undefined } })
+  on('store.keys', () => ({ value: [...saved.keys()] }))
+  on('store.delete', ($, e) => { saved.delete(e.key); return { value: undefined } })
   on('session.id', () => ({ value: 'S1' }))
   on('session.start', () => ({ cwd: '/work' }))
-  on('classic.SessionStart', () => ({}))
-  on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'engine', scope: 'shared' as const }] }))
+  on('command.list', () => ({ value: [] }))
+  on('env.get', () => ({ value: undefined }))
+  on('session.cwd', () => ({ value: '/work' }))
+  on('fs.read', () => { throw new Error('ENOENT') })
+  on('classic.SessionStart', () => ({ additionalContext: ['from a hook'] }))
   on('ui.render', () => ({ type: 'Text', props: {}, children: ['below'] }))
   return saved
 }
@@ -26,7 +31,7 @@ test('session.start registers step upfront', async ($, on) => {
   await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
   expect(specs[0]).toMatchObject({ name: 'step', isDeferred: false })
 })
-test('set, done and skip draw the row on both surfaces and save the list', async ($, on) => {
+test('set, done and skip draw the row on both surfaces, and the list stays out of the store', async ($, on) => {
   const saved = world(on)
   const first = await set($)
   expect(first.result).toBe('Feature\n1. [ ] Name the shape\n2. [ ] Write the test\n3. [ ] Implement')
@@ -42,7 +47,7 @@ test('set, done and skip draw the row on both surfaces and save the list', async
   const ui = await mount($, 'terminal')
   expect(await ui.find({ type: 'Text', text: 'Feature · step 3/3 · 1 done: Implement' })).toBeDefined()
   await ui.unmount()
-  expect(saved.get('steps:S1')).toMatchObject({ playbook: 'Feature', current: 2 })
+  expect([...saved.keys()]).toEqual([])
 })
 test('parallel done calls both land', async ($, on) => {
   world(on)
@@ -98,26 +103,6 @@ test('the band yields to a survey', async ($, on) => {
   expect(await ui.find({ type: 'Text', text: /Feature/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
 })
-test('a valid store record comes back after a resume', async ($, on) => {
-  const record = { playbook: 'Bug fix', steps: [{ text: 'Reproduce', state: 'done' }, { text: 'Fix', state: 'todo' }], current: 1 }
-  world(on, new Map([['steps:S1', record]]))
-  await $.classic.SessionStart({ source: 'resume' })
-  const ui = await mount($, 'terminal')
-  expect(await ui.find({ type: 'Text', text: 'Bug fix · step 2/2 · 1 done: Fix' })).toBeDefined()
-})
-test('a bad store record after a resume draws nothing', async ($, on) => {
-  const saved = world(on, new Map<string, unknown>([['steps:S1', { playbook: 'Bug fix', steps: [{ text: 'Fix', state: 'later' }], current: 0 }]]))
-  await $.classic.SessionStart({ source: 'resume' })
-  let ui = await mount($, 'terminal')
-  expect(await ui.find({ type: 'Text', text: /Bug fix/ })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
-  await ui.unmount()
-  saved.set('steps:S1', 'old-format')
-  await $.classic.SessionStart({ source: 'resume' })
-  ui = await mount($, 'terminal')
-  expect(await ui.find({ type: 'Text', text: /old-format|Bug fix/ })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
-})
 test('add appends a step and moves current onto it', async ($, on) => {
   world(on)
   await call($, { op: 'set', playbook: 'Feature', steps: ['Only'] })
@@ -132,38 +117,12 @@ test('a set and a done in one turn answer what they did', async ($, on) => {
   const shown = (await call($, { op: 'show' })).result as string
   expect(shown.includes('1. [x] Name the shape')).toBe((done.result as string).includes('1. [x] Name the shape'))
 })
-test('a SessionStart with no record for the session empties the band', async ($, on) => {
-  const saved = world(on)
-  await set($)
-  saved.clear()
-  await $.classic.SessionStart({ source: 'clear' })
-  const ui = await mount($, 'terminal')
-  expect(await ui.find({ type: 'Text', text: /Feature/ })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
-})
-test('a failing store write does not hide the change', async ($, on) => {
-  on('store.get', () => ({ value: undefined }))
-  on('store.set', () => { throw new Error('store full') })
-  on('session.id', () => ({ value: 'S1' }))
-  on('ui.render', () => ({ type: 'Text', props: {}, children: ['below'] }))
-  const out = await call($, { op: 'set', playbook: 'Feature', steps: ['Only'] })
-  expect(out.result).toBe('Feature\n1. [ ] Only')
-})
 test('a long row with wide characters is cut at a code point', async ($, on) => {
   world(on)
   await call($, { op: 'set', playbook: 'Feature', steps: ['🐛'.repeat(60)] })
   const ui = await mount($, 'terminal', { ...BAND, bodyColumns: 31 })
   const row = await ui.find({ type: 'Text', text: /^Feature/ })
   expect(row?.text.endsWith('🐛…')).toBe(true)
-})
-test('a compaction keeps the live list over a stale store record', async ($, on) => {
-  const saved = world(on)
-  await set($)
-  await call($, { op: 'done', index: 1 })
-  saved.set('steps:S1', { playbook: 'Feature', steps: [{ text: 'Name the shape', state: 'todo' }], current: 0 })
-  await $.classic.SessionStart({ source: 'compact' })
-  const ui = await mount($, 'terminal')
-  expect(await ui.find({ type: 'Text', text: 'Feature · step 2/3 · 1 done: Write the test' })).toBeDefined()
 })
 test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
   world(on)
@@ -172,12 +131,55 @@ test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
   const row = await ui.find({ type: 'Text', text: /^F/ })
   expect(row?.text).toBe('F · step 1/1 · 0 done: ' + '🐛'.repeat(7))
 })
-test('prompt.compose appends one session section listing the steps', async ($, on) => {
+test('the list is kept with the conversation', async ($, on) => {
   world(on)
+  const writes: unknown[] = []
+  on('state.set', ($, e, next) => { writes.push(e); return next(e) })
+  await set($)
+  expect(writes[0]).toMatchObject({ plugin: 'jstack', key: 'board', lasts: 'transcript' })
+})
+test('a kept value of another shape draws nothing, and a new list replaces it', async ($, on) => {
+  world(on)
+  let isBad = true
+  on('state.get', ($, e, next) => (isBad && e.key === 'board' ? { value: { value: { playbook: 'Bug fix', steps: [{ text: 'Fix', state: 'later' as never }], current: 0 }, version: 0 } } : next(e)))
+  const ui = await mount($, 'terminal')
+  expect(await ui.find({ type: 'Text', text: /Bug fix/ })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
+  await ui.unmount()
+  expect((await call($, { op: 'done', index: 1 })).result).toBe('step: no list yet; call set first')
+  isBad = false
+  expect((await set($)).result).toContain('Feature')
+})
+test('a compaction tells the model the list as it stands, after what other hooks add', async ($, on) => {
+  world(on)
+  expect((await $.classic.SessionStart({ source: 'compact' })).additionalContext).toEqual(['from a hook'])
   await set($)
   await call($, { op: 'done', index: 1 })
-  const composed = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
-  const last = composed.sections[composed.sections.length - 1]
-  expect(last).toMatchObject({ id: 'jstack:steps', scope: 'session' })
-  expect(last?.text).toContain('1. [x] Name the shape')
+  const { additionalContext } = await $.classic.SessionStart({ source: 'compact' })
+  expect(additionalContext?.[0]).toBe('from a hook')
+  expect(additionalContext?.[1]).toContain('1. [x] Name the shape\n2. [ ] Write the test')
+  expect((await $.classic.SessionStart({ source: 'compact', agent_id: 'a1' })).additionalContext).toEqual(['from a hook'])
+})
+test('control characters and line breaks in a step become one space, so the band still draws', async ($, on) => {
+  world(on)
+  await call($, { op: 'set', playbook: 'Fea\u0007ture', steps: ['a\u001b[31mred\r\n\tb', 'Next'] })
+  await call($, { op: 'skip', index: 2, reason: 'not\u009bneeded' })
+  expect((await call($, { op: 'show' })).result).toBe('Fea ture\n1. [ ] a [31mred b\n2. [-] Next (skip: not needed)')
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await mount($, surface)
+    expect(await ui.find({ type: 'Text', text: 'Fea ture · step 1/2 · 0 done: a [31mred b' })).toBeDefined()
+    await ui.unmount()
+  }
+})
+test('an added step is cleaned too', async ($, on) => {
+  world(on)
+  await call($, { op: 'set', playbook: 'F', steps: ['One'] })
+  await call($, { op: 'add', text: 'a\u0007b' })
+  expect((await call($, { op: 'show' })).result).toBe('F\n1. [ ] One\n2. [ ] a b')
+})
+test('session.start clears the lists an older build stored, and nothing else', async ($, on) => {
+  const saved = world(on, new Map<string, unknown>([['steps:S1', {}], ['steps:S2', {}], ['details', true]]))
+  on('tool.register', ($, e) => ({ value: { tool: 'mcp__jstack__' + e.name } }))
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  expect([...saved.keys()]).toEqual(['details'])
 })

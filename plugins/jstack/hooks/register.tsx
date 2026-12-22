@@ -16,7 +16,7 @@ function isStep(x: unknown): x is Step {
   return typeof s.text === 'string' && typeof s.state === 'string' && STATES.has(s.state) && (s.reason === undefined || typeof s.reason === 'string')
 }
 
-// The store outlives this code, so a record from an older build must read as empty
+// A kept value comes back from the transcript, which an older build wrote or anyone can edit
 function toBoard(x: unknown): Board | null {
   if (typeof x !== 'object' || x === null) return null
   const b = x as Record<string, unknown>
@@ -42,12 +42,14 @@ function rowText(b: Board, columns: number): string {
   const cps = Array.from(text)
   return cps.length > columns ? cps.slice(0, Math.max(0, columns - 1)).join('') + '…' : text
 }
+// A control character makes the engine refuse the whole band, and a line break splits the row
+const clean = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim()
 function parse(input: Record<string, unknown>, size: number): Op | string {
-  const str = (k: string) => (typeof input[k] === 'string' && (input[k] as string).trim()) || undefined
+  const str = (k: string) => (typeof input[k] === 'string' && clean(input[k] as string)) || undefined
   switch (input.op) {
     case 'set': {
       const playbook = str('playbook')
-      const steps = (Array.isArray(input.steps) ? input.steps : []).map(s => (typeof s === 'string' ? s.trim() : ''))
+      const steps = (Array.isArray(input.steps) ? input.steps : []).map(s => (typeof s === 'string' ? clean(s) : ''))
       return playbook && steps.length && steps.every(s => s !== '')
         ? { op: 'set', playbook, steps }
         : 'set needs playbook (string) and steps (non-empty string array)'
@@ -78,13 +80,11 @@ function apply(prev: Board | null, op: Op): Board | null {
   const steps = prev.steps.map((s, i) => (i === op.index - 1 ? { ...s, state: op.op, reason: op.reason } : s))
   return normalize(prev.playbook, steps)
 }
-const key = async ($: EngineInterface) => `steps:${await $.session.id()}`
-async function save($: EngineInterface, b: Board): Promise<void> {
-  await $.store.set(await key($), b)
-}
-async function load($: EngineInterface): Promise<void> {
-  const raw = await $.store.get(await key($))
-  await update($, board, () => toBoard(raw))
+const list = async ($: EngineInterface): Promise<Board | null> => toBoard(await read($, board))
+// shortcut: one-off cleanup of the lists that builds before 2026-12-22 stored, one key per session; delete after 2027-03
+async function dropStoredLists($: EngineInterface): Promise<void> {
+  const old = (await $.store.keys()).filter(k => k.startsWith('steps:'))
+  await Promise.all(old.map(k => $.store.delete(k)))
 }
 
 export const register: Register = on => {
@@ -109,15 +109,25 @@ export const register: Register = on => {
       isDeferred: false,
     })
     await syncMeter($, false)
+    void dropStoredLists($).catch(() => undefined)
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // These three reset $.state (interface page, "Keep state"); a compaction does not,
-  // and reloading there would put a stale store copy over the live list
+  // These three reset $.state. The engine brings the list back after a resume or a fork (lasts); the meter is re-read here
   on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, async ($, e, next) => {
-    await load($)
     await syncMeter($, e.source === 'clear')
     return next(e)
+  }).catch(($, e, next) => next(e))
+
+  // The summary may drop the step calls. A row, not a prompt.compose section: the engine keeps
+  // sending the section a thread started with, so the model would read an outdated list
+  on('classic.SessionStart', { source: 'compact' }, async ($, e, next) => {
+    const r = await next(e)
+    // A subagent's own compaction raises this too, and the list is the main session's
+    const b = e.agent_id === undefined ? await list($) : null
+    if (!b || b.steps.length === 0) return r
+    const text = `The playbook todolist at this compaction, as the jstack step band shows it:\n${show(b)}`
+    return { ...r, additionalContext: [...(r.additionalContext ?? []), text] }
   }).catch(($, e, next) => next(e))
 
   on('tool.call', { tool: 'mcp__jstack__step' }, async ($, e) => {
@@ -126,25 +136,24 @@ export const register: Register = on => {
     const input = e as unknown as Record<string, unknown>
     // Parse and apply inside the updater, so two calls in one turn both land
     const out: { refusal: string | null } = { refusal: null }
-    const after = await update($, board, prev => {
+    const after = await update($, board, kept => {
+      const prev = toBoard(kept)
       // update reruns this on a version miss, so a refusal from the first pass must not survive
       out.refusal = null
       const op = parse(input, prev?.steps.length ?? 0)
       if (typeof op === 'string') {
         out.refusal = op
-        return prev ?? null
+        return prev
       }
-      return apply(prev ?? null, op)
-    })
+      return apply(prev, op)
+    }, { lasts: 'transcript' })
     if (out.refusal !== null) return { result: `step: ${out.refusal}` }
-    // The atom is the truth within a session; a failed store write must not report the change as failed
-    if (after) await save($, after).catch(() => undefined)
     return { result: after ? show(after) : `step: ${NO_LIST}` }
   }).catch(($, e, next) => ({ result: `step: the tool failed (${next.error.kind}); call show to read the list` }))
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
-    const b = await read($, board)
+    const b = await list($)
     if (!b || b.steps.length === 0) return next(e)
     const { Box, Text } = $.ui.resolve(e)
     const below = await next(e)
@@ -154,14 +163,6 @@ export const register: Register = on => {
         {below}
       </Box>
     )
-  }).catch(($, e, next) => next(e))
-
-  on('prompt.compose', async ($, e, next) => {
-    const composed = await next(e)
-    const b = await read($, board)
-    if (!b || b.steps.length === 0) return composed
-    const text = `The playbook todolist this session, as the jstack step band shows it:\n${show(b)}`
-    return { sections: [...composed.sections, { id: 'jstack:steps', text, scope: 'session' as const }] }
   }).catch(($, e, next) => next(e))
 
   registerMeter(on)

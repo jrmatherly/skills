@@ -67,7 +67,7 @@ const send = ($: Engine, text: string, command?: { name: string; args: string })
 test('session.start registers p', async ($, on) => {
   const w = world(on, {})
   await start($)
-  expect(w.specs).toContainEqual(expect.objectContaining({ name: 'p', argumentHint: '[name] [text] | list | save | send | rm | sync | status | help' }))
+  expect(w.specs).toContainEqual(expect.objectContaining({ name: 'p', argumentHint: '[name] [text] | list | save | send | rm | sync | status | help', immediate: true }))
 })
 
 test('/p review auth.ts fills the expansion', { options: LOCAL }, async ($, on) => {
@@ -345,6 +345,19 @@ test('/p save slugs the name', async ($, on) => {
   expect((await p($, 'save My_Draft abc')).text).toBe('Saved my-draft.')
   await p($, 'my-draft')
   expect(w.fills.map(f => f.text)).toEqual(['abc'])
+})
+
+test('folded text is not saved as its marker', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  for (const marker of ['[Pasted text #1 +60 lines]', '[...Truncated text #2 +530 lines...]', '[✦ Team setup guide #3 +40 lines]'])
+    expect((await p($, `save x before ${marker} after`)).text).toContain(`Not saved: ${marker} hides part of the text`)
+  // A name that can't be used is refused first, or the advice would name it
+  expect((await p($, 'save list [Pasted text #1 +60 lines]')).text).toContain('list is a /p subcommand')
+  expect((await p($, 'save !!! [Pasted text #1 +60 lines]')).text).toContain('no letters or digits')
+  await p($, 'x')
+  expect(w.fills).toEqual([])
 })
 
 test('/p save with no text and no remembered draft, or no name, saves nothing', async ($, on) => {
@@ -882,4 +895,20 @@ test('the Save draft row mounts on every surface', { options: LOCAL }, async ($,
     expect((await ui.find({ type: 'Button', key: 'save' }))?.props.label).toBe('Save draft')
     await ui.unmount()
   }
+})
+
+test('a folded draft is not saved from memory or from the pane', async ($, on) => {
+  const w = world(on, {})
+  await start($)
+  await w.clock.settle()
+  const marker = '[Pasted text #1]' // no line count
+  await edit($, '', 0, 0, marker)
+  await edit($, w.box(), 0, w.box().length, '/')
+  expect((await p($, 'save x')).text).toContain(`Not saved: ${marker} hides`)
+  w.setBox(marker)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.input({ key: 'name', text: 'x' })
+  expect(w.toasts.at(-1)).toContain(`Not saved: ${marker} hides`)
+  await ui.unmount()
+  expect((await p($, 'list')).text).toBe('No prompts.')
 })

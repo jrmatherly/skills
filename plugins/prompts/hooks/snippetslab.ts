@@ -15,7 +15,8 @@ async function callTool($: Mcp, tool: string, args: Record<string, unknown>): Pr
     try {
       return { value: r.structuredContent ?? JSON.parse(text) }
     } catch {
-      return { error: `${tool} returned no JSON` }
+      // Claude Code replaces a reply over its token limit with a notice, not marked as an error (measured)
+      return { error: /exceeds maximum allowed tokens/.test(text) ? `${tool} answered with more text than Claude Code passes on` : `${tool} returned no JSON` }
     }
   } catch (e) {
     return { error: message(e) }

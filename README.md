@@ -36,15 +36,16 @@ jstack also ships a mod (a hooks module) that draws a band above the prompt. The
 - with More on, stat tiles for the cost, tokens (in, out and cached apart), turns, agent time, and the 5h and 7d quota with reset times
 - a separate row counting running and finished subagents, which expands to one line per agent (type and model)
 
-The More and agents choices persist through `$.store`. The mobile app has no Select, so it gets no menus. The mod needs Claude Code 2.1.299 or later (`Text tabular`) and was tested on 2.1.325.
+The step list is kept with the conversation, so a resume and a fork bring it back, a rewind puts back the list as it stood at that point, `/clear` starts without it, and after a compaction the mod restates it to the model. The More and agents choices persist through `$.store`. The mod needs Claude Code 2.1.333 or later (`$.state` values kept with the conversation) and was tested on 2.1.354.
 
-What the mod touches: the only processes it starts are `pnpm check` and macOS `open` on Ponytail's board page, each on a pick. The only files it reads are Ponytail's `.ponytail-active` level flag and the session folder's `package.json`. It makes no network or model calls, and its private tool `mcp__jstack__step` costs no model call. `claude plugin validate plugins/jstack` lists what it can reach:
+What the mod touches:
 
-```text
-calls: $.command.list, $.command.run, $.env.get, $.fs.exists, $.fs.read,
-$.process.run, $.session.cwd, $.session.id, $.session.usage, $.state.get,
-$.state.set, $.store.get, $.store.set, $.tool.register, $.ui.resolve, $.ui.toast
-```
+- **Processes**, each started by a pick or a press: `pnpm check`; macOS `open` on Ponytail's board page and on the memory dashboard; and `uvx` or `uv`, which starts Hindsight's local dashboard, and its daemon when that is down.
+- **Files it reads:** Ponytail's `.ponytail-active` level flag, the session folder's `package.json`, Hindsight's `~/.hindsight/coding-agent.json`, and the dashboard's recorded port.
+- **Network:** when Hindsight's config exists, `/health` on the address it names (this machine, or your own server) when the band draws. An answer is reused for 30 seconds and a failure for 5, except by draws that overlap or are replaced. While it starts the dashboard, it also asks the dashboard's `/api/health` on this machine. No key is sent.
+- **Models:** none. Its private tool `mcp__jstack__step` costs no model call.
+
+`claude plugin validate plugins/jstack` lists every call it can make.
 
 ### resume
 
@@ -144,7 +145,7 @@ Avoid `--all`: the CLI also finds the plugins' skills under `plugins/` and this 
 
 ## Checks
 
-`.github/workflows/check.yml` runs on every pull request and push to `main`: shellcheck over the scripts, hooks and tests, the `wordmerge`, `rebase-patches` and `guard-generated` tests under `jstack/tests/`, `scripts/check-resume`, `scripts/check-marketplace`, `scripts/check-jstack --no-types`, `scripts/check-prompts --no-types` (each runs validate and `claude plugin test`, no login needed; check-prompts also checks that its docs name every `/p` subcommand) and the j-mode scripts' Bun tests, plus a gitleaks job over the whole history. The job installs the current Claude Code release on purpose: a validate or test failure after a Claude Code update is news about the mod, not noise. The type-check and the full `scripts/sync-jstack` stay local, since they need the declarations `/plugin-authoring` writes.
+`.github/workflows/check.yml` runs on every pull request, on every push to `main` and once a week: shellcheck over the scripts, hooks and tests, the `wordmerge`, `rebase-patches` and `guard-generated` tests under `jstack/tests/`, `scripts/check-resume`, `scripts/check-marketplace`, `scripts/check-jstack`, `scripts/check-prompts` (each runs validate, the type-check and `claude plugin test`, no login needed; check-prompts also checks that its docs name every `/p` subcommand) and the j-mode scripts' Bun tests, plus a gitleaks job over the whole history. The job installs the current Claude Code release on purpose: a validate or test failure after a Claude Code update is news about the mod, not noise. The weekly run catches a release that breaks a mod when nothing here changed: a hook that fails is skipped without a word to the person. GitHub turns the weekly run off after 60 days without activity in a public repository; turn it back on under Actions. The full `scripts/sync-jstack` stays local.
 
 Contributing from a clone: run `git config core.hooksPath .githooks` once, so the gitleaks pre-push hook scans what you push (it skips with a note when gitleaks is not installed).
 
@@ -175,7 +176,7 @@ The checks:
 
 - `scripts/check-jstack`: no upstream names or Cursor-only references left, skill names match their folders, links resolve, every `**name** skill` and `**name** principle skill` reference is a real skill folder (plus the separately installed `coding-standards`), no skill or agent grants itself `allowed-tools`, `hooks`, `mcpServers` or `permissionMode`, no symlinks, the upstream license notice is intact, and `claude plugin validate` passes
 - upstream's Bun tests (`bun test watch-pr`) and `jstack/tests/worktree-audit.sh`
-- `tsc --noEmit` over `hooks/`, `types/` and `tests/` against the engine's own declarations (see Refresh the mod types), then `claude plugin test` on a copy that holds only the mod (neither `claude plugin validate` nor `claude plugin test` type-checks, and the upstream `bun:test` files cannot load in the test sandbox)
+- `scripts/check-mod`: `claude plugin validate` with no type error, then `claude plugin test` on a copy that holds only the mod (the upstream `bun:test` files cannot load in the test sandbox)
 
 Sync runs upstream code (Bun's install and tests), so it's fenced in: the pin must be a full 40-character SHA (a short one can be shadowed by an upstream tag of the same name) and is checked after checkout, an upstream that ships `bunfig.toml`, `.npmrc` or symlinks is refused before Bun runs, and installs use `--production --ignore-scripts` (only `commander`, no install scripts). The plugin's own runtime install in `j-mode/scripts/bootstrap.ts` uses the same flags (`60-safety`).
 
@@ -206,16 +207,11 @@ A new file diffs as `a/jstack-edit/… b/jstack-edit/…`. The second `sed` rule
 
 Keep one area per patch, so an upstream change breaks one patch, not all. The exception is `70-reflect`, which crosses areas: a learning from a `/jstack:reflect` pass is added to that one patch, never to a new patch per pass and never as an edit under `plugins/jstack/` (the next sync would discard it). `scripts/sync-jstack --no-patches --out DIR` gives the tree before any patch. A new substitution row can shift text a patch is anchored to: rebuild each patch against the new table rather than editing hunks by hand.
 
-### Refresh the mod types
+### Type-check a mod
 
-`check-jstack` type-checks the mod against the declarations Claude Code itself writes, and `scripts/check-prompts` uses the same declarations for the `prompts` plugin. `/plugin-authoring`, run once in a session, leaves `claude-code.d.ts` for the installed version under `/tmp/claude-<uid>/bundled-skills/<version>/…/plugin-authoring/types/`. The script resolves the file in this order and says which it used (`check-jstack: declarations from <path>`):
+`claude plugin validate` type-checks a hooks module and its tests against the installed Claude Code's own declarations, but only as warnings. `scripts/check-mod <plugin dir>` turns them into failures, and plants one error in a scratch copy on every run to prove that they are still reported. `check-jstack`, `check-prompts` and CI all go through it. It needs `claude` and `jq`.
 
-1. `JSTACK_CLAUDE_TYPES=<file>`, when set.
-2. The temp copy matching `claude --version`, copied to `~/.cache/jstack/claude-code-<version>.d.ts` as it is found: macOS's `tmp_cleaner` empties `/tmp` after 3 idle days.
-3. That cache entry for the running version.
-4. The newest cache entry of any version, with a one-line drift warning.
-
-After `claude update`, run `/plugin-authoring` again; until then the check runs against the last cached version and warns. A machine that never ran it fails with that instruction. `check-jstack --no-types <dir>` skips the type-check and the lookup but still validates and tests the mod (CI uses it). The file is Anthropic's, not MIT: the engine's own publishing steps gitignore the copy it writes beside a mod, and `jstack/types/claude-code.d.ts` (a local copy, if you keep one) is ignored here for the same reason. `jstack/tests/check-jstack-types.sh` covers the resolution order.
+For the declarations themselves, run `/plugin-authoring` in a session. It names the `claude-code.d.ts` it wrote.
 
 ## Attribution and license
 

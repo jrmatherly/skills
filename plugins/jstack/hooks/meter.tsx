@@ -106,37 +106,28 @@ const DEFAULT_PORT = 9077
 const isRemote = (c: MemoryConfig) => c.serverMode === 'self-hosted'
 // Server liveness for the Memory button, cached: the band draws on every turn, and a
 // /health request per draw would be one per keystroke. A down answer is kept 5 s so
-// the label follows a daemon the button just started; one request at a time per URL, and at
-// most a second, since the draw also carries the engine's own row and a daemon that
-// accepts but never answers must not hold both
+// the label follows a daemon the button just started, and a probe takes at most a second,
+// since the draw also carries the engine's own row and a daemon that accepts but never
+// answers must not hold both
 let probed: { url: string; ok: boolean; at: number } | null = null
-type Probe = { url: string; answer: Promise<boolean> }
-let inflight: Probe | null = null
-async function serverUp($: EngineInterface, url: string): Promise<boolean> {
+async function serverUp($: EngineInterface, signal: AbortSignal, url: string): Promise<boolean> {
   const now = Date.now()
   if (probed && probed.url === url && now - probed.at < (probed.ok ? 30_000 : 5_000)) return probed.ok
-  if (inflight?.url === url) return inflight.answer
-  const answer = Promise.race([$.http.fetch(url).then(r => r.ok, () => false), $.clock.sleep(1000).then(() => false)]).then(ok => {
-    // A probe the config has since moved away from must not replace the newer one
-    if (inflight === mine) {
-      probed = { url, ok, at: Date.now() }
-      inflight = null
-    }
-    return ok
-  })
-  const mine: Probe = { url, answer }
-  inflight = mine
-  return answer
+  // Not shared between draws: when the engine replaces a draw, every call it made rejects
+  const ok = await Promise.race([$.http.fetch(url).then(r => r.ok, () => false), $.clock.sleep(1000).then(() => false, () => false)])
+  // So a replaced draw says nothing about the server, and a late answer must not replace that of a later probe
+  if (!signal.aborted && (!probed || probed.at < now)) probed = { url, ok, at: now }
+  return ok
 }
 type MemoryState = 'on' | 'off' | 'down' | 'n/a'
 // n/a is a config the band can't parse, so it tells an unreadable file from Hindsight not being
 // installed; down is the kill switch off but no 2xx from /health in time
-async function memoryState($: EngineInterface, c: MemoryConfig | null): Promise<MemoryState> {
+async function memoryState($: EngineInterface, signal: AbortSignal, c: MemoryConfig | null): Promise<MemoryState> {
   if (!c) return 'n/a'
   if (c.disabled) return 'off'
   // The hooks drop a trailing slash too; kept, it would ask for //health
   const base = isRemote(c) ? String(c.apiUrl ?? '').replace(/\/$/, '') : `http://127.0.0.1:${c.apiPort ?? DEFAULT_PORT}`
-  return base && (await serverUp($, `${base}/health`)) ? 'on' : 'down'
+  return base && (await serverUp($, signal, `${base}/health`)) ? 'on' : 'down'
 }
 const MEMORY_TONE: Partial<Record<MemoryState, 'success' | 'warning'>> = { on: 'success', down: 'warning' }
 // The embed's own readiness test, a 200 from /api/health, so another process on the port is not taken for the dashboard.
@@ -277,11 +268,8 @@ export function registerMeter(on: On): void {
     const m = await read($, meter)
     const ponytail = m.commands.includes(PONYTAIL)
     const [active, hindsight, below] = await Promise.all([ponytail && m.levelPath ? readLevel($, m.levelPath) : null, m.memoryConfig ? readMemory($, m.memoryConfig) : null, next(e)])
-    const memory = m.memoryConfig ? await memoryState($, hindsight) : null
-    const elements = $.ui.resolve(e)
-    const { Box, Text, Button } = elements
-    // Mobile's table has no Select, so the menus are left out there
-    const Select = 'Select' in elements ? elements.Select : null
+    const memory = m.memoryConfig ? await memoryState($, next.signal, hindsight) : null
+    const { Box, Text, Button, Select } = $.ui.resolve(e)
     const tiles: { key: string; label: string; value: string; sub?: string; color?: 'error' | 'warning'; isDim?: boolean }[] = [
       { key: 'cost', label: 'cost', value: m.costUsd === null ? 'n/a' : `$${m.costUsd.toFixed(2)}`, isDim: m.costUsd === null },
       { key: 'tokens', label: 'tokens', value: `${short(m.tokens.input + m.tokens.cacheWrite)} in · ${short(m.tokens.output)} out`, sub: `${short(m.tokens.cacheRead)} cached` },
@@ -311,10 +299,10 @@ export function registerMeter(on: On): void {
           ) : (
             <Text key="context" tabular color={contextColor(m.contextPercent)}>{`context ${Math.round(m.contextPercent)}%`}</Text>
           )}
-          {Select && ponytail ? (
+          {ponytail ? (
             <Select key="level" label="Level" options={LEVELS.map(l => ({ value: l, label: l }))} value={active ?? 'off'} onSelect={l => $.command.run({ command: PONYTAIL, args: l })} />
           ) : null}
-          {Select && actions.length > 0 ? (
+          {actions.length > 0 ? (
             // value stays '' so the control reads as a menu; picking '…' does nothing
             <Select key="actions" label="Actions" options={[{ value: '', label: '…' }, ...actions]} value="" onSelect={v => actions.find(a => a.value === v)?.run()} />
           ) : null}

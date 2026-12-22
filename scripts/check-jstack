@@ -5,8 +5,6 @@
 # name can't fall back to the Skill tool).
 set -uo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
-no_types=false
-if [ "${1:-}" = --no-types ]; then no_types=true; shift; fi # CI has no declarations; validate and test still run
 dir="${1:-$root/plugins/jstack}"
 dir="$(cd "$dir" 2> /dev/null && pwd -P)" || { echo "check-jstack: no such directory: ${1:-plugins/jstack}" >&2; exit 2; }
 fail=0
@@ -63,59 +61,5 @@ while IFS= read -r link; do bad "$link: symlink"; done < <(find "$dir" -type l)
 
 grep -q 'Copyright (c) 2026 Lauren Tan' "$dir/LICENSE" || bad "LICENSE: upstream notice missing"
 claude plugin validate "$dir" > /dev/null 2>&1 || bad "claude plugin validate $dir failed"
-# validate and test do not type-check (GitHub issue #99771), so tsc runs against the engine's own declarations.
-# /plugin-authoring writes them for the running version under the per-user temp folder, which macOS's tmp_cleaner
-# empties after 3 idle days, so a found copy is kept under ~/.cache/jstack too (README, Refresh the mod types)
-have=$(claude --version | cut -d' ' -f1)
-cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/jstack"
-resolve_types() {
-  if [ -n "${JSTACK_CLAUDE_TYPES:-}" ]; then echo "$JSTACK_CLAUDE_TYPES"; return; fi
-  local found
-  found=$(ls -t "${JSTACK_TYPES_TMP:-/tmp/claude-$(id -u)}"/bundled-skills/"$have"/*/plugin-authoring/types/claude-code.d.ts 2> /dev/null | head -1)
-  if [ -n "$found" ]; then
-    mkdir -p "$cache_dir" && cp "$found" "$cache_dir/claude-code-$have.d.ts"
-    echo "$found"; return
-  fi
-  if [ -f "$cache_dir/claude-code-$have.d.ts" ]; then echo "$cache_dir/claude-code-$have.d.ts"; return; fi
-  ls -t "$cache_dir"/claude-code-*.d.ts 2> /dev/null | head -1
-}
-tsdir=$(mktemp -d)
-trap 'rm -rf "$tsdir"' EXIT
-types=$([ "$no_types" = true ] || resolve_types)
-if [ "$no_types" = true ]; then
-  :
-elif [ ! -f "$types" ]; then
-  if [ -n "${JSTACK_CLAUDE_TYPES:-}" ]; then
-    bad "JSTACK_CLAUDE_TYPES=$types: not found"
-  else
-    bad "claude-code.d.ts for Claude Code $have: not found, run /plugin-authoring once (README, Refresh the mod types)"
-  fi
-elif ! command -v tsc > /dev/null; then
-  bad "tsc: not found (mise install npm:typescript)"
-else
-  echo "check-jstack: declarations from $types" >&2
-  built=$(sed -n '1s/.*Claude Code \([0-9][0-9.]*[0-9]\).*/\1/p' "$types")
-  [ "$built" = "$have" ] || echo "check-jstack: $types is from $built, claude is $have" >&2
-  cat > "$tsdir/tsconfig.json" << JSON
-{
-  "compilerOptions": { "target": "es2023", "lib": ["es2023"], "types": [], "module": "esnext", "moduleResolution": "bundler",
-    "strict": true, "noUncheckedIndexedAccess": true, "noEmit": true, "skipLibCheck": true,
-    "jsx": "react", "jsxFactory": "h", "jsxFragmentFactory": "Fragment" },
-  "include": ["$types", "$dir/hooks", "$dir/types", "$dir/tests"]
-}
-JSON
-  tsc -p "$tsdir/tsconfig.json" || bad "tsc: $dir does not type-check"
-fi
-# claude plugin test runs every *.test.ts(x) under the dir, and upstream's bun:test files cannot load in its sandbox
-mkdir "$tsdir/mod"
-for d in .claude-plugin hooks types tests; do
-  if [ ! -d "$dir/$d" ]; then
-    bad "$dir/$d: missing, the mod is incomplete"
-  elif ! cp -R "$dir/$d" "$tsdir/mod/"; then
-    bad "$dir/$d: copy into $tsdir/mod failed"
-  fi
-done
-if [ "$fail" = 0 ]; then
-  out=$(claude plugin test "$tsdir/mod" 2>&1) || bad "claude plugin test failed on $dir"$'\n'"$out"
-fi
+"$root/scripts/check-mod" "$dir" || fail=1
 exit $fail
