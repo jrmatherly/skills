@@ -1,0 +1,170 @@
+diff --git a/plugins/prompts/.claude-plugin/plugin.json b/plugins/prompts/.claude-plugin/plugin.json
+index eddc6aa..e0a9792 100644
+--- a/plugins/prompts/.claude-plugin/plugin.json
++++ b/plugins/prompts/.claude-plugin/plugin.json
+@@ -3,6 +3,7 @@
+   "description": "A prompt library: fill or send saved prompts from a git repository, a local folder, a scratchpad and SnippetsLab, with /p and ;;name",
+   "author": { "name": "Jason Matherly" },
+   "types": "./types/index.d.ts",
++  "engines": { "claude-code": ">=2.1.337" },
+   "homepage": "https://github.com/jrmatherly/skills/tree/main/plugins/prompts",
+   "license": "MIT",
+   "userConfig": {
+diff --git a/plugins/prompts/CHEATSHEET.md b/plugins/prompts/CHEATSHEET.md
+index 5e88f42..8b16a76 100644
+--- a/plugins/prompts/CHEATSHEET.md
++++ b/plugins/prompts/CHEATSHEET.md
+@@ -49,6 +49,7 @@ A sent prompt is no longer a draft. An up-arrow recall becomes one only when you
+ - `sync: <error>` in `/p status`: the last pull failed. For a private repository, see "Private repositories" in the README.
+ - `library: cannot read <path>`: check the `folder` or `local_dir` option.
+ - `snippetslab: not connected`: connect the MCP server named `snippetslab`.
++- `Not saved: [Pasted text …] hides part of the text`: type `/p save <name>` and a space, paste the whole text there, and press Enter.
+ - `No draft to save.`: type the draft first, or use `/p save <name> <text>`.
+ 
+ Full guide: https://github.com/jrmatherly/skills/tree/main/plugins/prompts
+diff --git a/plugins/prompts/README.md b/plugins/prompts/README.md
+index 5ed8f94..10484d4 100644
+--- a/plugins/prompts/README.md
++++ b/plugins/prompts/README.md
+@@ -11,7 +11,7 @@ The prompts are yours. They come from a git repository or a local folder of Mark
+ 
+ ## Install
+ 
+-The plugin was built and tested on Claude Code 2.1.352. A repository needs `git` on your `PATH`.
++The plugin needs Claude Code 2.1.337 or later and was tested on 2.1.354. `/p` runs at once, even while Claude is working. A repository needs `git` on your `PATH`.
+ 
+ From a shell:
+ 
+@@ -179,12 +179,14 @@ The pane does not update on its own after `/p save` or `/p sync`. Run `/p` again
+ 
+ ### Save a draft
+ 
+-Typing `/p save <name>` in the prompt box replaces the draft that was there, so the command can't read the box. Instead, the plugin remembers the last draft that you typed or pasted in this session (a long paste may save as its placeholder; check the character count), and `/p save <name>` with no text saves that draft. The reply gives its size: `Saved <name> from your draft (<n> characters).`
++Typing `/p save <name>` in the prompt box replaces the draft that was there, so the command can't read the box. Instead, the plugin remembers the last draft that you typed or pasted in this session, and `/p save <name>` with no text saves that draft. The reply gives its size: `Saved <name> from your draft (<n> characters).`
+ 
+ - **Desktop.** Select all the text in the prompt box, then type `/p save <name>` over it and send.
+ - **Terminal.** The terminal's prompt box has no selection. Press Ctrl+U until the box is empty, then type `/p save <name>` and send.
+ - **Either one.** Clear the box as above, run `/p`, type a name next to **Save draft**, and press it. In Desktop, when the picker tab is already open, it saves the box as it stands.
+ 
++**Folded text.** The box shows a long paste as `[Pasted text #1 +60 lines]`, and the middle of a very long text as `[...Truncated text #2 +530 lines...]`. The plugin can't read what a marker hides, so it doesn't save such a draft. Type `/p save <name>` and a space, paste the whole text there, and press Enter.
++
+ What counts as a draft:
+ 
+ - Text that you send is no longer a draft. After a send, `/p save <name>` answers `No draft to save.` until you type another.
+diff --git a/plugins/prompts/hooks/library.ts b/plugins/prompts/hooks/library.ts
+index 915b99d..ff2a545 100644
+--- a/plugins/prompts/hooks/library.ts
++++ b/plugins/prompts/hooks/library.ts
+@@ -15,6 +15,9 @@ export const message = (x: unknown): string => (x instanceof Error ? x.message :
+ export const slug = (s: string): string =>
+   s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+ 
++// A control character makes the engine refuse the whole pane
++const clean = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim()
++
+ const unquote = (v: string) => v.trim().replace(/^(["'])(.*)\1$/, '$2')
+ 
+ // Front matter is the block between a leading `---` line and the next one; `aliases` takes a `[a, b]` flow list only.
+@@ -31,7 +34,7 @@ export function parseLibraryFile(path: string, text: string): PromptEntry | null
+   if (!name) return null
+   const aliases = (meta.aliases?.match(/^\[(.*)\]$/)?.[1] ?? '').split(',').map(a => slug(unquote(a))).filter(Boolean)
+   const body = (end > 0 ? lines.slice(end + 1) : lines).join('\n').trim()
+-  return { name, aliases, description: meta.description ?? '', source: 'library', body, ref: path }
++  return { name, aliases, description: clean(meta.description ?? ''), source: 'library', body, ref: path }
+ }
+ 
+ const LIMITS = { maxDepth: 6, maxFiles: 2000, maxBytes: 256 * 1024 }
+diff --git a/plugins/prompts/hooks/register.tsx b/plugins/prompts/hooks/register.tsx
+index adc6c1c..5456cf3 100644
+--- a/plugins/prompts/hooks/register.tsx
++++ b/plugins/prompts/hooks/register.tsx
+@@ -163,7 +163,12 @@ async function statusText($: EngineInterface, cfg: Config): Promise<string> {
+   ].join('\n')
+ }
+ 
++// The box folds a long paste, or the middle of a long text, into a marker, and no hook sees what it hides (anthropics/claude-code#115423).
++const FOLDED = /\[(?:Pasted text|\.\.\.Truncated text) #\d+[^\]\n]*\]/
++
+ async function save($: EngineInterface, cfg: Config, name: string, body: string, how = ''): Promise<{ text: string; isSaved: boolean }> {
++  const marker = body.match(FOLDED)?.[0]
++  if (marker) return { text: `Not saved: ${marker} hides part of the text, and the plugin can't read it from the box. Type /p save ${slug(name)} and a space, paste the whole text there, and press Enter.`, isSaved: false }
+   if (RESERVED.includes(slug(name))) return { text: `${slug(name)} is a /p subcommand, so /p could not reach it. Pick another name.`, isSaved: false }
+   const saved = await saveScratch($, name, body)
+   if ('error' in saved) return { text: saved.error, isSaved: false }
+@@ -283,6 +288,7 @@ export const register: Register = (on, options) => {
+       name: 'p',
+       description: 'Fill, send or manage saved prompts',
+       argumentHint: '[name] [text] | list | save | send | rm | sync | status | help',
++      immediate: true, // queued until the turn ends, a fill would replace what was typed since (measured)
+     })
+     // Side by side: rebuildIndex's generation counter keeps a slow first build from overwriting the sync's rebuild.
+     void Promise.all([rebuildIndex($, cfg), sync($, cfg)]).catch(x => $.ui.toast(`${message(x)}`))
+diff --git a/plugins/prompts/hooks/snippetslab.ts b/plugins/prompts/hooks/snippetslab.ts
+index 55f92cc..2187032 100644
+--- a/plugins/prompts/hooks/snippetslab.ts
++++ b/plugins/prompts/hooks/snippetslab.ts
+@@ -15,7 +15,8 @@ async function callTool($: Mcp, tool: string, args: Record<string, unknown>): Pr
+     try {
+       return { value: r.structuredContent ?? JSON.parse(text) }
+     } catch {
+-      return { error: `${tool} returned no JSON` }
++      // Claude Code replaces a reply over its token limit with a notice, not marked as an error (measured)
++      return { error: /exceeds maximum allowed tokens/.test(text) ? `${tool} answered with more text than Claude Code passes on` : `${tool} returned no JSON` }
+     }
+   } catch (e) {
+     return { error: message(e) }
+diff --git a/plugins/prompts/tests/library.test.ts b/plugins/prompts/tests/library.test.ts
+index 84c4c18..5c00f88 100644
+--- a/plugins/prompts/tests/library.test.ts
++++ b/plugins/prompts/tests/library.test.ts
+@@ -114,3 +114,7 @@ test('a file gone since the listing is skipped silently; another read error is r
+   expect(out.entries.map(e => e.name)).toEqual(['a'])
+   expect(out.errors).toEqual(['cannot read /lib/locked.md: EACCES: permission denied'])
+ })
++
++test('control characters and line breaks in a description become one space', () => {
++  expect(parseLibraryFile('/r/bad.md', '---\ndescription: a\u001b[31mred\u0007\tb\n---\nB\u0007')).toEqual(expect.objectContaining({ description: 'a [31mred b', body: 'B\u0007' }))
++})
+diff --git a/plugins/prompts/tests/register.test.tsx b/plugins/prompts/tests/register.test.tsx
+index 168705e..40ca11f 100644
+--- a/plugins/prompts/tests/register.test.tsx
++++ b/plugins/prompts/tests/register.test.tsx
+@@ -67,7 +67,7 @@ const send = ($: Engine, text: string, command?: { name: string; args: string })
+ test('session.start registers p', async ($, on) => {
+   const w = world(on, {})
+   await start($)
+-  expect(w.specs).toContainEqual(expect.objectContaining({ name: 'p', argumentHint: '[name] [text] | list | save | send | rm | sync | status | help' }))
++  expect(w.specs).toContainEqual(expect.objectContaining({ name: 'p', argumentHint: '[name] [text] | list | save | send | rm | sync | status | help', immediate: true }))
+ })
+ 
+ test('/p review auth.ts fills the expansion', { options: LOCAL }, async ($, on) => {
+@@ -347,6 +347,16 @@ test('/p save slugs the name', async ($, on) => {
+   expect(w.fills.map(f => f.text)).toEqual(['abc'])
+ })
+ 
++test('folded text is not saved as its marker', async ($, on) => {
++  const w = world(on, {})
++  await start($)
++  await w.clock.settle()
++  for (const marker of ['[Pasted text #1 +60 lines]', '[...Truncated text #2 +530 lines...]'])
++    expect((await p($, `save x before ${marker} after`)).text).toContain(`Not saved: ${marker} hides part of the text`)
++  await p($, 'x')
++  expect(w.fills).toEqual([])
++})
++
+ test('/p save with no text and no remembered draft, or no name, saves nothing', async ($, on) => {
+   const w = world(on, {})
+   w.setBox('a draft') // in the box, but never typed, so not remembered
+diff --git a/plugins/prompts/tests/snippetslab.test.ts b/plugins/prompts/tests/snippetslab.test.ts
+index 50678b2..514bee7 100644
+--- a/plugins/prompts/tests/snippetslab.test.ts
++++ b/plugins/prompts/tests/snippetslab.test.ts
+@@ -66,3 +66,8 @@ test('a reply that is not JSON says so', async () => {
+   const call = (async () => ({ content: [{ type: 'text', text: 'oops' }], isError: false })) as Mcp['call']
+   expect(await listSnippets({ mcp: { connect: connected, call } }, 'P')).toEqual({ entries: [], error: 'search_snippets returned no JSON' })
+ })
++
++test('a reply cut for length says so', async () => {
++  const call = (async () => ({ content: [{ type: 'text', text: 'Error: result (108,822 characters across 1 line) exceeds maximum allowed tokens. Output has been saved to /x' }], isError: false })) as unknown as Mcp['call']
++  expect(await listSnippets({ mcp: { connect: connected, call } }, 'Prompts')).toEqual({ entries: [], error: 'search_snippets answered with more text than Claude Code passes on' })
++})

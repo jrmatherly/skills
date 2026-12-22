@@ -1,0 +1,396 @@
+diff --git a/.github/workflows/check.yml b/.github/workflows/check.yml
+index 6ae083c..43e4f17 100644
+--- a/.github/workflows/check.yml
++++ b/.github/workflows/check.yml
+@@ -4,6 +4,9 @@ on:
+   pull_request:
+   push:
+     branches: [main]
++  # The mods run on whatever Claude Code release is current, and a hook that breaks fails silently
++  schedule:
++    - cron: "17 13 * * 1"
+ 
+ permissions:
+   contents: read
+@@ -23,8 +26,7 @@ jobs:
+       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+         with:
+           node-version: 24
+-      # claude plugin validate and test run without a login; only the
+-      # type-check needs the declarations /plugin-authoring writes, so it stays local
++      # claude plugin validate (which type-checks) and test run without a login
+       - run: npm install -g @anthropic-ai/claude-code
+       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+       - run: sudo apt-get install -y shellcheck
+@@ -32,8 +34,8 @@ jobs:
+       - run: scripts/check-marketplace
+       - run: for t in wordmerge rebase-patches guard-generated; do bash "jstack/tests/$t.sh"; done
+       - run: scripts/check-resume
+-      - run: scripts/check-jstack --no-types
+-      - run: scripts/check-prompts --no-types
++      - run: scripts/check-jstack
++      - run: scripts/check-prompts
+       - run: bun install --frozen-lockfile --production --ignore-scripts && bun test watch-pr
+         working-directory: plugins/jstack/skills/j-mode/scripts
+   gitleaks:
+diff --git a/.gitignore b/.gitignore
+index 09e0867..c157466 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -1,5 +1,5 @@
+ .DS_Store
+ node_modules/
+-# Anthropic's declarations, written by Claude Code itself (README, Refresh the mod types)
++# Anthropic's declarations, written by Claude Code itself (README, Type-check a mod)
+ jstack/types/claude-code.d.ts
+ .claude/settings.local.json
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 215ded7..bd5703a 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -22,9 +22,10 @@ A hook refuses Edit and Write on the two generated trees. To take a new upstream
+ 
+ `.github/workflows/check.yml` is the list CI runs. Locally:
+ 
+-- `scripts/sync-jstack` regenerates jstack and runs `check-jstack`, upstream's Bun tests and two of the tests under `jstack/tests/`. It needs `bun`, `tsc` and the `claude` CLI, and the type-check needs the declarations `/plugin-authoring` writes (README, "Refresh the mod types").
+-- `scripts/check-jstack --no-types plugins/jstack` checks the tree as committed, without the type-check. It still needs `claude`.
+-- `scripts/check-prompts` after any edit under `plugins/prompts/`: validate, the type-check, a check that its README and cheat sheet name every `/p` subcommand, and `claude plugin test`. `--no-types` skips the type-check, as CI does. It needs `claude`, and the type-check needs `tsc` and the declarations (README, "Refresh the mod types").
++- `scripts/sync-jstack` regenerates jstack and runs `check-jstack`, upstream's Bun tests and one of the tests under `jstack/tests/`. It needs `bun`, `jq` and the `claude` CLI.
++- `scripts/check-jstack plugins/jstack` checks the tree as committed. It needs `claude` and `jq`.
++- `scripts/check-prompts` after any edit under `plugins/prompts/`: the mod check, and a check that its README and cheat sheet name every `/p` subcommand. It needs `claude` and `jq`.
++- `scripts/check-mod <plugin dir>` is the mod check that both call: validate, the type-check (README, "Type-check a mod") and `claude plugin test`.
+ - `scripts/check-resume` after any edit under `plugins/resume/`. It needs `ruby` and `claude`.
+ - `scripts/check-marketplace` after any change to a `k8s-*` entry in `.claude-plugin/marketplace.json`. It needs `jq`.
+ - `tracker-bots/` has no check. Confirm by eye that the frontmatter parses and `name` matches the folder.
+diff --git a/README.md b/README.md
+index e47de60..0c48a29 100644
+--- a/README.md
++++ b/README.md
+@@ -36,7 +36,7 @@ jstack also ships a mod (a hooks module) that draws a band above the prompt. The
+ - with More on, stat tiles for the cost, tokens (in, out and cached apart), turns, agent time, and the 5h and 7d quota with reset times
+ - a separate row counting running and finished subagents, which expands to one line per agent (type and model)
+ 
+-The More and agents choices persist through `$.store`. The mobile app has no Select, so it gets no menus. The mod needs Claude Code 2.1.299 or later (`Text tabular`) and was tested on 2.1.325.
++The step list is kept with the conversation, so a resume, a fork and a rewind bring it back, `/clear` starts without it, and after a compaction the mod restates it to the model. The More and agents choices persist through `$.store`. The mobile app has no Select, so it gets no menus. The mod needs Claude Code 2.1.299 or later (`Text tabular`) and was tested on 2.1.325.
+ 
+ What the mod touches: the only processes it starts are `pnpm check` and macOS `open` on Ponytail's board page, each on a pick. The only files it reads are Ponytail's `.ponytail-active` level flag and the session folder's `package.json`. It makes no network or model calls, and its private tool `mcp__jstack__step` costs no model call. `claude plugin validate plugins/jstack` lists what it can reach:
+ 
+@@ -144,7 +144,7 @@ Avoid `--all`: the CLI also finds the plugins' skills under `plugins/` and this
+ 
+ ## Checks
+ 
+-`.github/workflows/check.yml` runs on every pull request and push to `main`: shellcheck over the scripts, hooks and tests, the `wordmerge`, `rebase-patches` and `guard-generated` tests under `jstack/tests/`, `scripts/check-resume`, `scripts/check-marketplace`, `scripts/check-jstack --no-types`, `scripts/check-prompts --no-types` (each runs validate and `claude plugin test`, no login needed; check-prompts also checks that its docs name every `/p` subcommand) and the j-mode scripts' Bun tests, plus a gitleaks job over the whole history. The job installs the current Claude Code release on purpose: a validate or test failure after a Claude Code update is news about the mod, not noise. The type-check and the full `scripts/sync-jstack` stay local, since they need the declarations `/plugin-authoring` writes.
++`.github/workflows/check.yml` runs on every pull request, on every push to `main` and once a week: shellcheck over the scripts, hooks and tests, the `wordmerge`, `rebase-patches` and `guard-generated` tests under `jstack/tests/`, `scripts/check-resume`, `scripts/check-marketplace`, `scripts/check-jstack`, `scripts/check-prompts` (each runs validate, the type-check and `claude plugin test`, no login needed; check-prompts also checks that its docs name every `/p` subcommand) and the j-mode scripts' Bun tests, plus a gitleaks job over the whole history. The job installs the current Claude Code release on purpose: a validate or test failure after a Claude Code update is news about the mod, not noise. The weekly run catches a release that breaks a mod when nothing here changed: a hook that fails is skipped without a word to the person. GitHub turns the weekly run off after 60 days without activity in a public repository; turn it back on under Actions. The full `scripts/sync-jstack` stays local.
+ 
+ Contributing from a clone: run `git config core.hooksPath .githooks` once, so the gitleaks pre-push hook scans what you push (it skips with a note when gitleaks is not installed).
+ 
+@@ -175,7 +175,7 @@ The checks:
+ 
+ - `scripts/check-jstack`: no upstream names or Cursor-only references left, skill names match their folders, links resolve, every `**name** skill` and `**name** principle skill` reference is a real skill folder (plus the separately installed `coding-standards`), no skill or agent grants itself `allowed-tools`, `hooks`, `mcpServers` or `permissionMode`, no symlinks, the upstream license notice is intact, and `claude plugin validate` passes
+ - upstream's Bun tests (`bun test watch-pr`) and `jstack/tests/worktree-audit.sh`
+-- `tsc --noEmit` over `hooks/`, `types/` and `tests/` against the engine's own declarations (see Refresh the mod types), then `claude plugin test` on a copy that holds only the mod (neither `claude plugin validate` nor `claude plugin test` type-checks, and the upstream `bun:test` files cannot load in the test sandbox)
++- `scripts/check-mod`: `claude plugin validate` with no type error, then `claude plugin test` on a copy that holds only the mod (the upstream `bun:test` files cannot load in the test sandbox)
+ 
+ Sync runs upstream code (Bun's install and tests), so it's fenced in: the pin must be a full 40-character SHA (a short one can be shadowed by an upstream tag of the same name) and is checked after checkout, an upstream that ships `bunfig.toml`, `.npmrc` or symlinks is refused before Bun runs, and installs use `--production --ignore-scripts` (only `commander`, no install scripts). The plugin's own runtime install in `j-mode/scripts/bootstrap.ts` uses the same flags (`60-safety`).
+ 
+@@ -206,16 +206,11 @@ A new file diffs as `a/jstack-edit/… b/jstack-edit/…`. The second `sed` rule
+ 
+ Keep one area per patch, so an upstream change breaks one patch, not all. The exception is `70-reflect`, which crosses areas: a learning from a `/jstack:reflect` pass is added to that one patch, never to a new patch per pass and never as an edit under `plugins/jstack/` (the next sync would discard it). `scripts/sync-jstack --no-patches --out DIR` gives the tree before any patch. A new substitution row can shift text a patch is anchored to: rebuild each patch against the new table rather than editing hunks by hand.
+ 
+-### Refresh the mod types
++### Type-check a mod
+ 
+-`check-jstack` type-checks the mod against the declarations Claude Code itself writes, and `scripts/check-prompts` uses the same declarations for the `prompts` plugin. `/plugin-authoring`, run once in a session, leaves `claude-code.d.ts` for the installed version under `/tmp/claude-<uid>/bundled-skills/<version>/…/plugin-authoring/types/`. The script resolves the file in this order and says which it used (`check-jstack: declarations from <path>`):
++`claude plugin validate` type-checks a hooks module and its tests against the installed Claude Code's own declarations, but only as warnings. `scripts/check-mod <plugin dir>` turns them into failures, and plants one error in a scratch copy on every run to prove that they are still reported. `check-jstack`, `check-prompts` and CI all go through it. It needs `claude` and `jq`.
+ 
+-1. `JSTACK_CLAUDE_TYPES=<file>`, when set.
+-2. The temp copy matching `claude --version`, copied to `~/.cache/jstack/claude-code-<version>.d.ts` as it is found: macOS's `tmp_cleaner` empties `/tmp` after 3 idle days.
+-3. That cache entry for the running version.
+-4. The newest cache entry of any version, with a one-line drift warning.
+-
+-After `claude update`, run `/plugin-authoring` again; until then the check runs against the last cached version and warns. A machine that never ran it fails with that instruction. `check-jstack --no-types <dir>` skips the type-check and the lookup but still validates and tests the mod (CI uses it). The file is Anthropic's, not MIT: the engine's own publishing steps gitignore the copy it writes beside a mod, and `jstack/types/claude-code.d.ts` (a local copy, if you keep one) is ignored here for the same reason. `jstack/tests/check-jstack-types.sh` covers the resolution order.
++For the declarations themselves, run `/plugin-authoring` in a session. It names the `claude-code.d.ts` it wrote.
+ 
+ ## Attribution and license
+ 
+diff --git a/jstack/tests/check-jstack-types.sh b/jstack/tests/check-jstack-types.sh
+deleted file mode 100755
+index b02a360..0000000
+--- a/jstack/tests/check-jstack-types.sh
++++ /dev/null
+@@ -1,62 +0,0 @@
+-#!/bin/bash
+-# check-jstack resolves the engine's declarations from the override, the
+-# per-user temp folder, then its own cache, and --no-types skips them.
+-set -uo pipefail
+-root="$(cd "$(dirname "$0")/../.." && pwd -P)"
+-check="$root/scripts/check-jstack"
+-fx=$(mktemp -d)
+-trap 'rm -rf "$fx"' EXIT
+-fail=0
+-bad() { echo "FAIL $*" >&2; fail=1; }
+-
+-mkdir -p "$fx/bin" "$fx/home" "$fx/tmp" "$fx/mod/.claude-plugin" "$fx/mod/hooks" "$fx/mod/types" "$fx/mod/tests" "$fx/mod/skills" "$fx/mod/agents"
+-cat > "$fx/bin/claude" <<'STUB'
+-#!/bin/bash
+-[ "$1" = --version ] && echo "9.9.9 (Claude Code)"
+-exit 0
+-STUB
+-printf '#!/bin/bash\nexit 0\n' > "$fx/bin/tsc"
+-chmod +x "$fx/bin/claude" "$fx/bin/tsc"
+-echo '{"name":"fixture"}' > "$fx/mod/.claude-plugin/plugin.json"
+-echo 'Copyright (c) 2026 Lauren Tan' > "$fx/mod/LICENSE"
+-
+-decl() { mkdir -p "$(dirname "$1")" && echo "// Written by Claude Code $2." > "$1"; }
+-tmp_decl="$fx/tmp/bundled-skills/9.9.9/abc/plugin-authoring/types/claude-code.d.ts"
+-cache="$fx/home/.cache/jstack"
+-
+-# run <name> <expected rc> [env assignments and flags...]; stderr lands in $err
+-run() {
+-  local name=$1 want=$2; shift 2
+-  err=$(cd "$fx" && env -i PATH="$fx/bin:/usr/bin:/bin" HOME="$fx/home" JSTACK_TYPES_TMP="$fx/tmp" "$@" "$check" "$fx/mod" 2>&1 > /dev/null)
+-  local rc=$?
+-  [ "$rc" = "$want" ] || bad "$name: rc $rc, wanted $want"$'\n'"$err"
+-}
+-has() { grep -qF -- "$2" <<< "$err" || bad "$1: stderr lacks '$2'"$'\n'"$err"; }
+-lacks() { grep -qF -- "$2" <<< "$err" && bad "$1: stderr has '$2'"$'\n'"$err"; }
+-
+-run "no copy anywhere" 1 env
+-has "no copy anywhere" "run /plugin-authoring once"
+-
+-decl "$tmp_decl" 9.9.9
+-run "tmp copy present" 0 env
+-has "tmp copy present" "declarations from $fx/tmp/"
+-[ -f "$cache/claude-code-9.9.9.d.ts" ] || bad "tmp copy present: no cache file written"
+-
+-rm -rf "$fx/tmp/bundled-skills"
+-run "tmp gone, cache matches" 0 env
+-has "tmp gone, cache matches" "declarations from $cache/claude-code-9.9.9.d.ts"
+-lacks "tmp gone, cache matches" "is from"
+-
+-rm -f "$cache/claude-code-9.9.9.d.ts"; decl "$cache/claude-code-9.9.8.d.ts" 9.9.8
+-run "cache older than claude" 0 env
+-has "cache older than claude" "is from 9.9.8, claude is 9.9.9"
+-
+-run "override missing" 1 env JSTACK_CLAUDE_TYPES=/nonexistent
+-has "override missing" "JSTACK_CLAUDE_TYPES=/nonexistent: not found"
+-
+-rm -rf "$cache"
+-err=$(cd "$fx" && env -i PATH="$fx/bin:/usr/bin:/bin" HOME="$fx/home" JSTACK_TYPES_TMP="$fx/tmp" "$check" --no-types "$fx/mod" 2>&1 > /dev/null); rc=$?
+-[ "$rc" = 0 ] || bad "--no-types: rc $rc, wanted 0"$'\n'"$err"
+-
+-[ "$fail" = 0 ] && echo ok
+-exit $fail
+diff --git a/scripts/check-jstack b/scripts/check-jstack
+index cd618e8..9d810ec 100755
+--- a/scripts/check-jstack
++++ b/scripts/check-jstack
+@@ -5,8 +5,6 @@
+ # name can't fall back to the Skill tool).
+ set -uo pipefail
+ root="$(cd "$(dirname "$0")/.." && pwd -P)"
+-no_types=false
+-if [ "${1:-}" = --no-types ]; then no_types=true; shift; fi # CI has no declarations; validate and test still run
+ dir="${1:-$root/plugins/jstack}"
+ dir="$(cd "$dir" 2> /dev/null && pwd -P)" || { echo "check-jstack: no such directory: ${1:-plugins/jstack}" >&2; exit 2; }
+ fail=0
+@@ -63,59 +61,5 @@ while IFS= read -r link; do bad "$link: symlink"; done < <(find "$dir" -type l)
+ 
+ grep -q 'Copyright (c) 2026 Lauren Tan' "$dir/LICENSE" || bad "LICENSE: upstream notice missing"
+ claude plugin validate "$dir" > /dev/null 2>&1 || bad "claude plugin validate $dir failed"
+-# validate and test do not type-check (GitHub issue #99771), so tsc runs against the engine's own declarations.
+-# /plugin-authoring writes them for the running version under the per-user temp folder, which macOS's tmp_cleaner
+-# empties after 3 idle days, so a found copy is kept under ~/.cache/jstack too (README, Refresh the mod types)
+-have=$(claude --version | cut -d' ' -f1)
+-cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/jstack"
+-resolve_types() {
+-  if [ -n "${JSTACK_CLAUDE_TYPES:-}" ]; then echo "$JSTACK_CLAUDE_TYPES"; return; fi
+-  local found
+-  found=$(ls -t "${JSTACK_TYPES_TMP:-/tmp/claude-$(id -u)}"/bundled-skills/"$have"/*/plugin-authoring/types/claude-code.d.ts 2> /dev/null | head -1)
+-  if [ -n "$found" ]; then
+-    mkdir -p "$cache_dir" && cp "$found" "$cache_dir/claude-code-$have.d.ts"
+-    echo "$found"; return
+-  fi
+-  if [ -f "$cache_dir/claude-code-$have.d.ts" ]; then echo "$cache_dir/claude-code-$have.d.ts"; return; fi
+-  ls -t "$cache_dir"/claude-code-*.d.ts 2> /dev/null | head -1
+-}
+-tsdir=$(mktemp -d)
+-trap 'rm -rf "$tsdir"' EXIT
+-types=$([ "$no_types" = true ] || resolve_types)
+-if [ "$no_types" = true ]; then
+-  :
+-elif [ ! -f "$types" ]; then
+-  if [ -n "${JSTACK_CLAUDE_TYPES:-}" ]; then
+-    bad "JSTACK_CLAUDE_TYPES=$types: not found"
+-  else
+-    bad "claude-code.d.ts for Claude Code $have: not found, run /plugin-authoring once (README, Refresh the mod types)"
+-  fi
+-elif ! command -v tsc > /dev/null; then
+-  bad "tsc: not found (mise install npm:typescript)"
+-else
+-  echo "check-jstack: declarations from $types" >&2
+-  built=$(sed -n '1s/.*Claude Code \([0-9][0-9.]*[0-9]\).*/\1/p' "$types")
+-  [ "$built" = "$have" ] || echo "check-jstack: $types is from $built, claude is $have" >&2
+-  cat > "$tsdir/tsconfig.json" << JSON
+-{
+-  "compilerOptions": { "target": "es2023", "lib": ["es2023"], "types": [], "module": "esnext", "moduleResolution": "bundler",
+-    "strict": true, "noUncheckedIndexedAccess": true, "noEmit": true, "skipLibCheck": true,
+-    "jsx": "react", "jsxFactory": "h", "jsxFragmentFactory": "Fragment" },
+-  "include": ["$types", "$dir/hooks", "$dir/types", "$dir/tests"]
+-}
+-JSON
+-  tsc -p "$tsdir/tsconfig.json" || bad "tsc: $dir does not type-check"
+-fi
+-# claude plugin test runs every *.test.ts(x) under the dir, and upstream's bun:test files cannot load in its sandbox
+-mkdir "$tsdir/mod"
+-for d in .claude-plugin hooks types tests; do
+-  if [ ! -d "$dir/$d" ]; then
+-    bad "$dir/$d: missing, the mod is incomplete"
+-  elif ! cp -R "$dir/$d" "$tsdir/mod/"; then
+-    bad "$dir/$d: copy into $tsdir/mod failed"
+-  fi
+-done
+-if [ "$fail" = 0 ]; then
+-  out=$(claude plugin test "$tsdir/mod" 2>&1) || bad "claude plugin test failed on $dir"$'\n'"$out"
+-fi
++"$root/scripts/check-mod" "$dir" || fail=1
+ exit $fail
+diff --git a/scripts/check-mod b/scripts/check-mod
+new file mode 100755
+index 0000000..cd8f4b8
+--- /dev/null
++++ b/scripts/check-mod
+@@ -0,0 +1,34 @@
++#!/bin/bash
++# Check the hooks module of one plugin (check-mod <plugin dir>): it validates,
++# has no type error, and passes its claude plugin test suite. check-jstack and
++# check-prompts call it.
++set -uo pipefail
++dir="${1:?usage: check-mod <plugin dir>}"
++work=$(mktemp -d)
++trap 'rm -rf "$work"' EXIT
++die() { echo "check-mod: $dir: $*" >&2; exit 1; }
++
++# A copy of the mod's own folders: claude plugin test runs every *.test.ts(x) under
++# the folder, and jstack's upstream bun:test files cannot load in its sandbox
++mkdir "$work/mod"
++for d in .claude-plugin hooks types tests; do
++  cp -R "$dir/$d" "$work/mod/" || die "$d: missing, the mod is incomplete"
++done
++
++# validate type-checks but only warns. --strict would also fail on the version
++# these plugins leave out on purpose, so the findings are read from the report
++type_errors() {
++  local report
++  report=$(claude plugin validate --json "$work/mod") || die "claude plugin validate failed"$'\n'"$report"
++  jq -r '.contents[] | (.file | split("/mod/") | last) as $file | (.errors + .warnings)[] | select(.message | startswith("error TS")) | "\($file): \(.path): \(.message)"' <<< "$report" \
++    || die "claude plugin validate --json: the report has another shape"
++}
++found=$(type_errors) || exit 1
++[ -z "$found" ] || die "type errors"$'\n'"$found"
++
++out=$(claude plugin test "$work/mod" 2>&1) || die "claude plugin test failed"$'\n'"$out"
++
++# The report's wording is not documented, so a planted error proves it is still read
++echo 'export const planted: number = "x"' >> "$work/mod/hooks/register.tsx"
++found=$(type_errors) || exit 1
++[ -n "$found" ] || die "claude plugin validate reported no error for a planted one, so types are not checked"
+diff --git a/scripts/check-prompts b/scripts/check-prompts
+index 1b1647d..33280bf 100755
+--- a/scripts/check-prompts
++++ b/scripts/check-prompts
+@@ -1,61 +1,13 @@
+ #!/bin/bash
+-# Check the prompts plugin (plugins/prompts): claude plugin validate, a tsc
+-# type-check against the engine's declarations (skipped with --no-types, as CI
+-# has none), a docs check that README.md and CHEATSHEET.md name every /p
+-# subcommand, and its claude plugin test suite.
+-# The type lookup and the test copy are copies of scripts/check-jstack's: change
+-# both together, so one "Refresh the mod types" procedure (README) serves both.
++# Check the prompts plugin (plugins/prompts): its hooks module (check-mod), and
++# that README.md and CHEATSHEET.md name every /p subcommand.
+ set -uo pipefail
+ root="$(cd "$(dirname "$0")/.." && pwd -P)"
+-no_types=false
+-if [ "${1:-}" = --no-types ]; then no_types=true; fi
+ dir="$root/plugins/prompts"
+ fail=0
+ bad() { echo "$*" >&2; fail=1; }
+ 
+-out=$(claude plugin validate "$dir" 2>&1) || bad "claude plugin validate $dir failed"$'\n'"$out"
+-# validate and test do not type-check (GitHub issue #99771), so tsc runs against the engine's own declarations
+-have=$(claude --version | cut -d' ' -f1)
+-# The temp folder empties after 3 idle days, so a found copy is kept under ~/.cache/jstack too, shared with check-jstack
+-cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/jstack"
+-resolve_types() {
+-  if [ -n "${JSTACK_CLAUDE_TYPES:-}" ]; then echo "$JSTACK_CLAUDE_TYPES"; return; fi
+-  local found
+-  found=$(ls -t "${JSTACK_TYPES_TMP:-/tmp/claude-$(id -u)}"/bundled-skills/"$have"/*/plugin-authoring/types/claude-code.d.ts 2> /dev/null | head -1)
+-  if [ -n "$found" ]; then
+-    mkdir -p "$cache_dir" && cp "$found" "$cache_dir/claude-code-$have.d.ts"
+-    echo "$found"; return
+-  fi
+-  if [ -f "$cache_dir/claude-code-$have.d.ts" ]; then echo "$cache_dir/claude-code-$have.d.ts"; return; fi
+-  ls -t "$cache_dir"/claude-code-*.d.ts 2> /dev/null | head -1
+-}
+-tsdir=$(mktemp -d)
+-trap 'rm -rf "$tsdir"' EXIT
+-types=$([ "$no_types" = true ] || resolve_types)
+-if [ "$no_types" = true ]; then
+-  :
+-elif [ ! -f "$types" ]; then
+-  if [ -n "${JSTACK_CLAUDE_TYPES:-}" ]; then
+-    bad "JSTACK_CLAUDE_TYPES=$types: not found"
+-  else
+-    bad "claude-code.d.ts for Claude Code $have: not found, run /plugin-authoring once (README, Refresh the mod types)"
+-  fi
+-elif ! command -v tsc > /dev/null; then
+-  bad "tsc: not found (mise install npm:typescript)"
+-else
+-  echo "check-prompts: declarations from $types" >&2
+-  built=$(sed -n '1s/.*Claude Code \([0-9][0-9.]*[0-9]\).*/\1/p' "$types")
+-  [ "$built" = "$have" ] || echo "check-prompts: $types is from $built, claude is $have" >&2
+-  cat > "$tsdir/tsconfig.json" << JSON
+-{
+-  "compilerOptions": { "target": "es2023", "lib": ["es2023"], "types": [], "module": "esnext", "moduleResolution": "bundler",
+-    "strict": true, "noUncheckedIndexedAccess": true, "noEmit": true, "skipLibCheck": true,
+-    "jsx": "react", "jsxFactory": "h", "jsxFragmentFactory": "Fragment" },
+-  "include": ["$types", "$dir/hooks", "$dir/types", "$dir/tests"]
+-}
+-JSON
+-  tsc -p "$tsdir/tsconfig.json" || bad "tsc: $dir does not type-check"
+-fi
++"$root/scripts/check-mod" "$dir" || fail=1
+ # Every /p subcommand, read from RESERVED, has a `/p <name>` line in both docs
+ names=$(sed -n "s/^const RESERVED = \[\(.*\)\]/\1/p" "$dir/hooks/register.tsx" | tr -d "',")
+ [ -n "$names" ] || bad "$dir/hooks/register.tsx: no RESERVED list found"
+@@ -64,16 +16,4 @@ for n in $names; do
+     grep -q "/p $n\b" "$dir/$doc" || bad "$dir/$doc: no /p $n, a /p subcommand"
+   done
+ done
+-# A temp copy of the mod's own folders, so nothing else under the plugin reaches claude plugin test
+-mkdir "$tsdir/mod"
+-for d in .claude-plugin hooks types tests; do
+-  if [ ! -d "$dir/$d" ]; then
+-    bad "$dir/$d: missing, the mod is incomplete"
+-  elif ! cp -R "$dir/$d" "$tsdir/mod/"; then
+-    bad "$dir/$d: copy into $tsdir/mod failed"
+-  fi
+-done
+-if [ "$fail" = 0 ]; then
+-  out=$(claude plugin test "$tsdir/mod" 2>&1) || bad "claude plugin test failed on $dir"$'\n'"$out"
+-fi
+ exit $fail
+diff --git a/scripts/sync-jstack b/scripts/sync-jstack
+index 66fa04c..1e202ae 100755
+--- a/scripts/sync-jstack
++++ b/scripts/sync-jstack
+@@ -111,8 +111,6 @@ if [ "$apply_patches" = true ] && [ "${JSTACK_NO_CHECK:-}" != 1 ]; then
+   # 20-runtime.patch rewrote worktree-audit.sh's transcript lookup
+   bash "$root/jstack/tests/worktree-audit.sh" "$scripts/worktree-audit.sh" > /dev/null \
+     || die "test: jstack/tests/worktree-audit.sh failed"
+-  bash "$root/jstack/tests/check-jstack-types.sh" > /dev/null \
+-    || die "test: jstack/tests/check-jstack-types.sh failed"
+ fi
+ 
+ rm -rf "$out" && mkdir -p "$(dirname "$out")" && mv "$stage" "$out"
