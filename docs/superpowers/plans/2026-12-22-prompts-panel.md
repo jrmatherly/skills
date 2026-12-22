@@ -42,6 +42,9 @@ Measured on 2026-12-22. "Stream" means Desktop's own Claude Code build driven ov
 | F20 | **In Desktop, Enter in a box of several lines submits it.** Shift+Enter adds a line | The owner, in the trial |
 | F21 | Desktop draws a button beside every `Input`, named by `submitLabel`. A **Save** of our own under the box makes two | The owner's screenshot |
 | F22 | **A box drawn again with the same `value` keeps what was typed**, so it doesn't empty after a submit. A new `key` empties it | The owner's screenshots, before and after the change |
+| F23 | **In the terminal, a pressed button that the next view doesn't draw takes the keyboard with it**, and typing then goes to the prompt. `$.ui.focus` from the press gives it back | Terminal, Task 7 |
+| F24 | **The terminal keeps the keyboard by position.** A button that appears above a box moves the typing into another box | Terminal, Task 7: `bravo` landed in Description while Prompt was being typed |
+| F25 | Ctrl+X then Tab visits each band button before the panel. `/p` gives the panel the keyboard at once | Terminal, Task 7 |
 
 ## Decisions
 
@@ -92,6 +95,7 @@ The owner asked for this plan to be built from the recommendations he was shown,
 | `hooks/library.ts` | Reading prompt files, now also writing their text |
 | `hooks/save.ts` (new) | Saving to the repository or the local folder |
 | `hooks/uses.ts` (new) | Counting uses |
+| `hooks/edits.ts` (new) | What is typed in the panel, kept, and the run of a save (split from `panel.tsx` while building) |
 | `hooks/panel.tsx` (new) | The pane |
 | `hooks/band.tsx` (new) | The band row and the right-click row |
 | `hooks/register.tsx` | Wiring: commands, `;;name`, drafts |
@@ -143,8 +147,8 @@ Config, config, refreshHours, Index, index, rebuildIndex, dataDir, sync, bodyOf,
 
 One store key per clipping, `clip:<id>`. `id` is `<createdAt>-<random>`, or `named-<slug>` for a named one, so a name has one clipping whichever session saves it. An update passes the version it read as `ifVersion`: one that finds the clipping changed or deleted elsewhere answers `isStale` and writes nothing. The 64 KiB limit stays. `Source` changes `'scratch'` to `'clipping'`, and so do the `/p list` heading and the `/p status` line (`clippings: <n>`, counting unnamed ones too).
 
-- [ ] **Step 1: Move the code to `core.ts`** with no change in behaviour, and point the test imports at it. `scripts/check-prompts` reads the `RESERVED` list from `register.tsx` with `sed`: point it at `core.ts`, and keep the list on one line, now `export const`. `scripts/check-prompts` exits 0. Commit `Move the prompt index out of the prompts mod's register`.
-- [ ] **Step 2: Write the failing tests** in `tests/clips.test.ts`, on `fakeStore`:
+- [x] **Step 1: Move the code to `core.ts`** with no change in behaviour, and point the test imports at it. `scripts/check-prompts` reads the `RESERVED` list from `register.tsx` with `sed`: point it at `core.ts`, and keep the list on one line, now `export const`. `scripts/check-prompts` exits 0. Commit `Move the prompt index out of the prompts mod's register`.
+- [x] **Step 2: Write the failing tests** in `tests/clips.test.ts`, on `fakeStore`:
 
 ```ts
 test('keeps, lists, edits, pins and removes', async () => {
@@ -172,11 +176,11 @@ test('a value of another shape is skipped', ...)                                
 test('clipTitle drops control characters and blank lines', ...)                         // '\n\n a\u0007b' → 'a b'
 ```
 
-- [ ] **Step 3: Run** `scripts/check-mod plugins/prompts`. Expected: `clips.test.ts` fails to load.
-- [ ] **Step 4: Implement `clips.ts`.** Migration writes `clip:named-<name>` with `ifVersion: 0`, then deletes `scratch:<name>`. When a clipping of that name holds other text, the scratch text becomes an unnamed clipping instead. `session.start` runs it before both `rebuildIndex` and `sync`, and a failure is caught, so the library still loads.
-- [ ] **Step 5: Point `/p save` and `/p rm` at clippings.** `/p save <name>` calls `saveNamed`, with `project` = the last part of the session's folder. The replies keep their wording. `/p rm <name>` answers `No clipping named <name>.` when there is none. The existing `/p save`, `/p rm` and draft tests pass with only that wording and the source name changed.
-- [ ] **Step 6: README and cheat sheet:** "The scratchpad" becomes "Clippings", and says that they are plain text in a file only the person's account can read, so passwords and keys don't belong there.
-- [ ] **Step 7: Run** `scripts/check-prompts`. Expected: exit 0. Commit `Keep clippings in place of the scratchpad`.
+- [x] **Step 3: Run** `scripts/check-mod plugins/prompts`. Expected: `clips.test.ts` fails to load.
+- [x] **Step 4: Implement `clips.ts`.** Migration writes `clip:named-<name>` with `ifVersion: 0`, then deletes `scratch:<name>`. When a clipping of that name holds other text, the scratch text becomes an unnamed clipping instead. `session.start` runs it before both `rebuildIndex` and `sync`, and a failure is caught, so the library still loads.
+- [x] **Step 5: Point `/p save` and `/p rm` at clippings.** `/p save <name>` calls `saveNamed`, with `project` = the last part of the session's folder. The replies keep their wording. `/p rm <name>` answers `No clipping named <name>.` when there is none. The existing `/p save`, `/p rm` and draft tests pass with only that wording and the source name changed.
+- [x] **Step 6: README and cheat sheet:** "The scratchpad" becomes "Clippings", and says that they are plain text in a file only the person's account can read, so passwords and keys don't belong there.
+- [x] **Step 7: Run** `scripts/check-prompts`. Expected: exit 0. Commit `Keep clippings in place of the scratchpad`.
 
 ### Task 3: Write a prompt file without disturbing it
 
@@ -192,7 +196,7 @@ export function newPromptFile(to: PromptFields): { fileName: string; text: strin
 
 `editPromptFile` changes only the front matter lines whose value changed and the body when it changed. "Changed" compares with what `parseLibraryFile` reads, so `name: Code Review` stays as written while its field reads `code-review`. A changed `name` is written as a `name:` line; the file isn't renamed. A new value is one line, in double quotes when it starts or ends with a quote or a space.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```ts
 const RAW = '---\ndescription: Land a PR with jstack: fix findings\naliases: [land]\nowner: me\n---\nBody\n'
@@ -208,9 +212,9 @@ test('a new prompt is named by its slug', () => { expect(newPromptFile({ name: '
 
 A new prompt whose body starts with `---` gets an empty front matter block first, so that it reads back.
 
-- [ ] **Step 2: Run** `scripts/check-mod plugins/prompts`. Expected: the five new tests fail.
-- [ ] **Step 3: Implement both functions.**
-- [ ] **Step 4: Run** `scripts/check-prompts`. Expected: exit 0. Commit `Edit a prompt file in place`.
+- [x] **Step 2: Run** `scripts/check-mod plugins/prompts`. Expected: the five new tests fail.
+- [x] **Step 3: Implement both functions.**
+- [x] **Step 4: Run** `scripts/check-prompts`. Expected: exit 0. Commit `Edit a prompt file in place`.
 
 ### Task 4: Save to the repository without losing an edit
 
@@ -244,7 +248,7 @@ export function saveToFolder($, change: Change): Promise<Saved>
 
 Subjects: `Update <name>`, `Add <name>`, `Delete <name>`. A path with a `..` part answers `{ error }`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```ts
 test('fetches, compares, commits only that path in its own worktree and pushes the commit by hash', ...)   // the exact argv list, in order
@@ -260,10 +264,10 @@ test('opening takes the text from the blob whose hash it returns', ...)
 test('saveToFolder misses when the file changed, and creates and deletes', ...)
 ```
 
-- [ ] **Step 2: Run** `scripts/check-mod plugins/prompts`. Expected: `save.test.ts` fails to load.
-- [ ] **Step 3: Implement `save.ts`.**
-- [ ] **Step 4: README, "Trust":** a save commits and pushes to the repository. It also pulls everyone's latest prompts, so with a shared repository the advice to set `refresh_hours` to `0` and read changes first holds only until a save. List the git commands by name: `init`, `fetch`, `reset`, `rev-parse`, `cat-file`, `worktree`, `add`, `commit` and `push`.
-- [ ] **Step 5: Run** `scripts/check-prompts`. Expected: exit 0. Commit `Save a prompt to its repository`.
+- [x] **Step 2: Run** `scripts/check-mod plugins/prompts`. Expected: `save.test.ts` fails to load.
+- [x] **Step 3: Implement `save.ts`.**
+- [x] **Step 4: README, "Trust":** a save commits and pushes to the repository. It also pulls everyone's latest prompts, so with a shared repository the advice to set `refresh_hours` to `0` and read changes first holds only until a save. List the git commands by name: `init`, `fetch`, `reset`, `rev-parse`, `cat-file`, `worktree`, `add`, `commit` and `push`.
+- [x] **Step 5: Run** `scripts/check-prompts`. Expected: exit 0. Commit `Save a prompt to its repository`.
 
 ### Task 5: The panel
 
@@ -304,8 +308,8 @@ export function mostUsed($: Store, entries: PromptEntry[], n: number): Promise<P
 
 **Use never eats what is in the box.** The rule lives in `pick`, so that the panel, the band and Enter in the filter all follow it. Text in the box is kept as a clipping first, and a toast says `Kept what was in the box in Clippings.` Nothing is filled, and the toast says why, when the box holds a folded marker (`FOLDED`), an `[Image #<n>]` marker, or text that can't be kept. The pane closes on Use and Send, as today.
 
-- [ ] **Step 1: Write the failing tests** for `uses.ts`: counts add up, ties sort by name, a deleted prompt isn't returned.
-- [ ] **Step 2: Write the failing panel tests**, each on `desktop` and `terminal`:
+- [x] **Step 1: Write the failing tests** for `uses.ts`: counts add up, ties sort by name, a deleted prompt isn't returned.
+- [x] **Step 2: Write the failing panel tests**, each on `desktop` and `terminal`:
 
 ```ts
 test('Use fills a plain prompt and counts it', ...)
@@ -329,10 +333,10 @@ test('a control character in a body, a clipping or a git error still draws, and 
 test('Save returns before git answers, and a second press does nothing', ...)
 ```
 
-- [ ] **Step 3: Run** `scripts/check-mod plugins/prompts`. Expected: the new tests fail.
-- [ ] **Step 4: Implement `uses.ts`, then `panel.tsx`.** The **Save draft** row goes: the Clippings box does its job. Its tests move to `/p save` where they cover the remembered draft, and are deleted where they cover the row. `/p <name>`, `/p send` and a sent `;;name` count a use too.
-- [ ] **Step 5: README and cheat sheet:** rewrite "The picker" as "The panel", add "Edit a prompt" and "When a prompt changed elsewhere", and say in the Desktop and terminal table that `/p` waits for the turn to end in Desktop (F1).
-- [ ] **Step 6: Run** `scripts/check-prompts`. Expected: exit 0. Commit `Show and edit prompts and clippings in one panel`.
+- [x] **Step 3: Run** `scripts/check-mod plugins/prompts`. Expected: the new tests fail.
+- [x] **Step 4: Implement `uses.ts`, then `panel.tsx`.** The **Save draft** row goes: the Clippings box does its job. Its tests move to `/p save` where they cover the remembered draft, and are deleted where they cover the row. `/p <name>`, `/p send` and a sent `;;name` count a use too.
+- [x] **Step 5: README and cheat sheet:** rewrite "The picker" as "The panel", add "Edit a prompt" and "When a prompt changed elsewhere", and say in the Desktop and terminal table that `/p` waits for the turn to end in Desktop (F1).
+- [x] **Step 6: Run** `scripts/check-prompts`. Expected: exit 0. Commit `Show and edit prompts and clippings in one panel`.
 
 ### Task 6: The band row and right-click
 
@@ -342,7 +346,7 @@ test('Save returns before git answers, and a second press does nothing', ...)
 
 The row is **Prompts**, **Clippings <n>**, then `mostUsed(…, 4)`. A prompt with `$ARGUMENTS` shows as `<name>…` and opens its `use` view; the others fill at once. The index holds no text for a SnippetsLab prompt, so its button has no `…`, and the press loads the text and then decides. Below 80 `bodyColumns` the row is the first two buttons only. It yields to a survey (`hasSurvey`). No hotkeys.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
 
 ```ts
 test('Prompts and Clippings open the panel on their tab', ...)
@@ -353,15 +357,15 @@ test('right-click keeps the selection, else the code block, whole and with its p
 test('right-click on neither adds no row', ...)
 ```
 
-- [ ] **Step 2: Run** `scripts/check-mod plugins/prompts`. Expected: they fail.
-- [ ] **Step 3: Implement `band.tsx`.** `rebuildIndex`, a kept or deleted clipping and a counted use refresh the `band` state, so a draw reads no store.
-- [ ] **Step 4: Run** `scripts/check-prompts`. Expected: exit 0. Commit `Open prompts and clippings from the band`.
+- [x] **Step 2: Run** `scripts/check-mod plugins/prompts`. Expected: they fail.
+- [x] **Step 3: Implement `band.tsx`.** `rebuildIndex`, a kept or deleted clipping and a counted use refresh the `band` state, so a draw reads no store.
+- [x] **Step 4: Run** `scripts/check-prompts`. Expected: exit 0. Commit `Open prompts and clippings from the band`.
 
 ### Task 7: Land it, and look at it live
 
-- [ ] **Step 1: Terminal**, `claude --plugin-dir plugins/prompts` in `tmux`, with `HINDSIGHT_DISABLE_HOOKS=1` and `repo` set to a scratch repository: use, edit, save, a save behind another clone, keep a 60-line clipping, close and reopen mid-edit, and open the panel from the band mid-turn.
-- [ ] **Step 2:** Run every step of `.github/workflows/check.yml` locally, then `/simplify` and `/code-review` on the branch.
-- [ ] **Step 3:** Delete `docs/superpowers/plans/2026-12-22-prompts-panel/`. On the owner's go, open the pull request.
+- [x] **Step 1: Terminal**, `claude --plugin-dir plugins/prompts` in `tmux`, with `HINDSIGHT_DISABLE_HOOKS=1` and `repo` set to a scratch repository: use, edit, save, a save behind another clone, keep a 60-line clipping, close and reopen mid-edit, and open the panel from the band mid-turn.
+- [x] **Step 2:** Run every step of `.github/workflows/check.yml` locally, then `/simplify` and `/code-review` on the branch.
+- [ ] **Step 3:** On the owner's go, open the pull request. (`docs/superpowers/plans/2026-12-22-prompts-panel/`, the trial, is deleted.)
 - [ ] **Step 4: On "merge it":** squash-merge, delete the branch, `claude plugin marketplace update jrmatherly-skills`, `claude plugin update prompts@jrmatherly-skills`. The owner restarts Claude Code.
 - [ ] **Step 5: Desktop, with the owner:** the band row in a new session and after the first message, a prompt used mid-turn, one real edit saved to his repository (does 1Password ask, and does the panel wait for it?), and a right-click clipping.
 - [ ] **Step 6: Close both plans.** Move this one to `completed/` with an Outcome section. Close `2026-12-21-mods-refresh.md` too: tick Step 4, and record under Outcome that `immediate: true` does nothing in Desktop (F1), that the `steps:` keys are gone from jstack's store (0 on 2026-12-22), and that its five-row Desktop check was replaced by this plan. Its leftover copies go: `~/.cache/jstack/` and `jstack/types/`.
