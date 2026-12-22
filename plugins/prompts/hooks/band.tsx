@@ -1,7 +1,6 @@
 import { atom, read } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
-import { addClip } from './clips'
-import { type Config, project, refreshClips } from './core'
+import { type Config, keepText } from './core'
 import { redraw } from './edits'
 import { clean } from './library'
 import { openPanel, usePrompt } from './panel'
@@ -11,9 +10,8 @@ const MIN_COLUMNS = 80
 const FIXED = 32 // cells for the two buttons that are always there
 
 async function keep($: EngineInterface, text: string): Promise<void> {
-  const kept = await addClip($, { text, project: await project($), createdAt: await $.clock.now() })
-  if ('error' in kept) return $.ui.toast(clean(kept.error))
-  await refreshClips($)
+  const error = await keepText($, text)
+  if (error) return $.ui.toast(clean(error))
   redraw($) // an open panel lists it at once
   $.ui.toast('Saved to clippings.')
 }
@@ -28,8 +26,8 @@ export function registerBand(on: On, cfg: Config): void {
     const fits = top.filter(t => (room -= t.name.length + 6) >= 0)
     return (
       <Box flexDirection="row" gap={1}>
-        <Button key="prompts" onPress={async () => { await openPanel($, cfg, { tab: 'prompts' }) }}>Prompts</Button>
-        <Button key="clippings" onPress={async () => { await openPanel($, cfg, { tab: 'clippings' }) }}>{`Clippings ${clips}`}</Button>
+        <Button key="prompts" onPress={async () => { await openPanel($, cfg, 'prompts') }}>Prompts</Button>
+        <Button key="clippings" onPress={async () => { await openPanel($, cfg, 'clippings') }}>{`Clippings ${clips}`}</Button>
         {fits.map(t => <Button key={`top:${t.id}`} plain label={t.takesText ? `${t.name}…` : t.name} onPress={() => usePrompt($, cfg, t.id, false)} />)}
       </Box>
     )

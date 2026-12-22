@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, PluginState } from 'claude-code'
-import { addClip, clipTitle } from './clips'
-import { ARGS, bodyOf, type Config, idOf, index, matching, notFilled, PANE, pick, project, rebuildIndex, refreshClips, rows, sync } from './core'
+import { clipTitle } from './clips'
+import { ARGS, bodyOf, type Config, idOf, index, keepText, matching, notFilled, PANE, pick, rebuildIndex, rows, sync } from './core'
 import {
   canCreate, clipBox, clipOf, deleteClip, discard, type Draft, draftOf, editKey, emptyNewClip, isDirty, isReadOnly, keepDraft, NEW, newClipBox, newFrom,
   pathOf, pinClip, redraw, reopen, reopenClip, save, saveClip, storedEdits, takeMine, takeTheirs, typed, typedClip, typedNewClip,
@@ -43,14 +43,18 @@ export async function resetPanel($: EngineInterface): Promise<void> {
   await update($, saving, () => null) // a save that a reload cut off would otherwise show for ever
 }
 
-export async function openPanel($: EngineInterface, cfg: Config, to: { tab: Tab; open?: Open }): Promise<boolean> {
+// Shows the panel with the keyboard, or answers false where nothing can.
+async function place($: EngineInterface): Promise<boolean> {
+  if ((await $.ui.open({ id: PANE, title: 'Prompts', focus: true, closeOnEscape: true, rows: ROWS })).isPlaced) return true
+  await $.ui.close({ id: PANE }) // left open, it would appear unasked once the app attaches
+  return false
+}
+
+export async function openPanel($: EngineInterface, cfg: Config, to: Tab): Promise<boolean> {
   await update($, query, () => '')
-  await update($, tab, () => to.tab)
-  await go($, to.open ?? null)
-  if (!(await $.ui.open({ id: PANE, title: 'Prompts', focus: true, closeOnEscape: true, rows: ROWS })).isPlaced) {
-    await $.ui.close({ id: PANE }) // left open, it would appear unasked once the app attaches
-    return false
-  }
+  await update($, tab, () => to)
+  await go($, null)
+  if (!(await place($))) return false
   // Another session's sync or save changes the files without telling this one.
   void rebuildIndex($, cfg).then(() => useCounts($)).then(c => { counts = c; redraw($) }).catch(x => $.ui.toast(clean(String(x))))
   return true
@@ -61,6 +65,10 @@ async function go($: EngineInterface, to: Open): Promise<void> {
   if (to?.view === 'new') await reopen($, NEW)
   if (to?.view === 'clip') await reopenClip($, to.id)
   await update($, opened, () => to)
+}
+
+async function focusOn($: EngineInterface, key: string): Promise<void> {
+  await $.ui.focus({ requestId: PANE, key }).catch(() => {})
 }
 
 // In the terminal a pressed button that the next view doesn't draw takes the keyboard with it, and what is typed next goes to
@@ -78,7 +86,7 @@ async function focusMain($: EngineInterface, cfg: Config): Promise<void> {
     const d = await draftOf($, cfg, at)
     if (!('error' in d) && !isReadOnly(d.edit)) key = `body:${at}:${d.rev}`
   }
-  await $.ui.focus({ requestId: PANE, key }).catch(() => {})
+  await focusOn($, key)
 }
 
 async function visit($: EngineInterface, cfg: Config, to: Open): Promise<void> {
@@ -109,8 +117,7 @@ export async function usePrompt($: EngineInterface, cfg: Config, id: string, isS
   if ('error' in w) return $.ui.toast(clean(w.error))
   if (!w.body.trim()) return $.ui.toast(`${w.name} is empty`)
   if (!w.body.includes(ARGS)) return void (await pick($, w.name, w.body, isSend))
-  if ((await $.ui.open({ id: PANE, title: 'Prompts', focus: true, closeOnEscape: true, rows: ROWS })).isPlaced) return visit($, cfg, { view: 'use', id })
-  await $.ui.close({ id: PANE })
+  if (await place($)) return visit($, cfg, { view: 'use', id })
   $.ui.toast(`Type /p ${w.name} and the text for it.`)
 }
 
@@ -144,12 +151,11 @@ async function keepNew($: EngineInterface, v: string): Promise<void> {
   isKeeping.now = true
   try {
     const box = await newClipBox($)
-    const kept = await addClip($, { text: given(v, box.text), project: await project($), createdAt: await $.clock.now() })
-    if ('error' in kept) return $.ui.toast(clean(kept.error))
+    const error = await keepText($, given(v, box.text))
+    if (error) return $.ui.toast(clean(error))
     await emptyNewClip($, box)
-    await refreshClips($)
     redraw($)
-    await $.ui.focus({ requestId: PANE, key: `new:${box.rev}` }).catch(() => {})
+    await focusOn($, `new:${box.rev}`)
   } finally { isKeeping.now = false }
 }
 
@@ -194,10 +200,18 @@ export function registerPanel(on: On, cfg: Config): void {
         )}
       </Box>
     )
+    // A prompt that can't be edited here.
+    const fixed = (title: string, text: string, note?: string) => page(title,
+      note && <Text dimColor>{note}</Text>,
+      <Text>{cleanLines(text)}</Text>,
+      bar(
+        <Button key="use" variant="primary" onPress={() => usePrompt($, cfg, open!.id, false)}>Use</Button>,
+        <Button key="copy" onPress={() => copy($, text)}>Copy</Button>,
+      ))
     const askButton = (holder: { isAsking?: boolean }) => <Button key="delete" onPress={async () => {
       holder.isAsking = true
       redraw($)
-      await $.ui.focus({ requestId: PANE, key: 'delete:no' }).catch(() => {})
+      await focusOn($, 'delete:no')
     }}>Delete</Button>
 
     if (open?.view === 'use') {
@@ -259,21 +273,12 @@ export function registerPanel(on: On, cfg: Config): void {
       if (entry && entry.source !== 'library') {
         const body = await bodyOf($, entry)
         if ('error' in body) return page(entry.name, <Text>{clean(body.error)}</Text>)
-        return page(entry.name, <Text>{cleanLines(body.body)}</Text>, bar(
-          <Button key="use" variant="primary" onPress={() => usePrompt($, cfg, open.id, false)}>Use</Button>,
-          <Button key="copy" onPress={() => copy($, body.body)}>Copy</Button>,
-        ))
+        return fixed(entry.name, body.body)
       }
       const d = await draftOf($, cfg, key)
       if ('error' in d) return page(entry?.name ?? 'Prompt', <Text>{clean(d.error)}</Text>)
       const { fields } = d.edit
-      if (isReadOnly(d.edit)) return page(entry?.name ?? fields.name,
-        <Text dimColor>This prompt holds control characters, so it can only be changed outside Claude Code.</Text>,
-        <Text>{cleanLines(fields.body)}</Text>,
-        bar(
-          <Button key="use" variant="primary" onPress={() => usePrompt($, cfg, open.id, false)}>Use</Button>,
-          <Button key="copy" onPress={() => copy($, fields.body)}>Copy</Button>,
-        ))
+      if (isReadOnly(d.edit)) return fixed(entry?.name ?? fields.name, fields.body, 'This prompt holds control characters, so it can only be changed outside Claude Code.')
       const done = {
         onStart: async () => { await update($, saving, () => key) },
         onEnd: async (went: 'saved' | 'closed' | 'kept') => {

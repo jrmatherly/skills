@@ -109,7 +109,7 @@ export const register: Register = (on, options) => {
     const [name, text] = split(rest)
     switch (sub.toLowerCase()) {
       case '':
-        return (await openPanel($, cfg, { tab: 'prompts' })) ? {} : shown(listText())
+        return (await openPanel($, cfg, 'prompts')) ? {} : shown(listText())
       case 'save': {
         if (!name) return shown('Usage: `/p save <name> [text]`')
         if (text.trim()) return shown(await save($, name, text))

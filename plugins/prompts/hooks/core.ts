@@ -108,6 +108,14 @@ export async function project($: EngineInterface): Promise<string> {
   return (await $.session.root().catch(() => '')).split(/[\\/]/).filter(Boolean).at(-1) ?? ''
 }
 
+// Keeps text as a new clipping of this project; answers why when it can't.
+export async function keepText($: EngineInterface, text: string): Promise<string | undefined> {
+  const kept = await addClip($, { text, project: await project($), createdAt: await $.clock.now() })
+  if ('error' in kept) return kept.error
+  await refreshClips($)
+  return undefined
+}
+
 export function counted($: EngineInterface, name: string): void {
   void countUse($, name).then(() => refreshBand($)).catch(() => {}) // only the order of a list depends on it
 }
@@ -195,12 +203,11 @@ async function keepBox($: EngineInterface, text: string): Promise<boolean> {
     $.ui.toast(`Not filled: the prompt box holds ${marker}, which can't be kept as a clipping. Send it or clear it first.`)
     return false
   }
-  const kept = await addClip($, { text: held, project: await project($), createdAt: await $.clock.now() })
-  if ('error' in kept) {
-    $.ui.toast(`Not filled, because what is in the prompt box could not be kept. ${kept.error}`)
+  const error = await keepText($, held)
+  if (error) {
+    $.ui.toast(`Not filled, because what is in the prompt box could not be kept. ${error}`)
     return false
   }
-  await refreshClips($)
   $.ui.toast('Kept what was in the box in Clippings.')
   return true
 }

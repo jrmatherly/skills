@@ -10,7 +10,7 @@ const PREFIX = 'clip:'
 const SCRATCH = 'scratch:' // where a named clipping was kept before clippings
 const MAX_BYTES = 64 * 1024
 
-export const isTooLong = (text: string) => new TextEncoder().encode(text).length > MAX_BYTES
+const isTooLong = (text: string) => new TextEncoder().encode(text).length > MAX_BYTES
 export const namedId = (name: string) => `named-${slug(name)}`
 
 const refusal = (text: string): string | undefined =>
