@@ -532,8 +532,9 @@ test('the metrics row wraps with no width, and below sits directly under the roo
   }
 })
 test('expanded before the first turn draws no metrics row', async ($, on) => {
-  world(on, { details: true })
+  const { clock } = world(on, { details: true, usage: { ...USAGE, cost: { usd: 0 } } })
   await start($)
+  await clock.advance(TICK)
   const ui = await mount($)
   expect(await ui.find({ key: 'metrics' })).toBeUndefined()
   expect(await ui.find({ key: 'actions' })).toBeDefined()
@@ -568,6 +569,23 @@ test('context, cost and quota move while a turn is still running', async ($, on)
   expect((await tile(ui, 'limit-five_hour')).text).toEqual(['5h quota', '44%'])
   // Turns are counted when they end, not when the figures are read
   expect((await tile(ui, 'turns')).text).toEqual(['turns', '0'])
+})
+test('a resumed session has its figures from the start', async ($, on) => {
+  world(on, { details: true })
+  await start($)
+  const ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: 'context 38%' })).toBeDefined()
+  expect((await tile(ui, 'cost')).text).toEqual(['cost', '$0.42'])
+})
+test('a compaction, which leaves no fill until the next reply, drops the old one', async ($, on) => {
+  const w: World = { usage: { ...USAGE } }
+  const { clock } = world(on, w)
+  await start($)
+  await turn($)
+  const ui = await mount($)
+  w.usage = { ...USAGE, context: { window: 200000 } }
+  await clock.advance(TICK)
+  expect(await ui.find({ type: 'Text', text: 'context n/a' })).toBeDefined()
 })
 test('a restart seen by the timer first clears the counters once, and the next turn counts', async ($, on) => {
   const usage = { ...USAGE }
@@ -630,19 +648,22 @@ test('a five-minute cache warns only in its last minute', async ($, on) => {
   expect((await cacheCell(ui))?.text).toBe('cache 1m')
   expect((await cacheCell(ui))?.props.color).toBe('warning')
 })
-test('no cache figure draws nothing, and a cold one of unknown size only says cold', async ($, on) => {
+test('no cache figure, or caching turned off, draws nothing, and a cold one of unknown size only says cold', async ($, on) => {
   const usage: SessionUsage = { ...USAGE }
   world(on, { usage })
   await start($)
   await turn($)
   const ui = await mount($)
   expect(await cacheCell(ui)).toBeUndefined()
-  usage.promptCache = { isWarm: false, ttl: '1h' }
+  usage.promptCache = { isWarm: false, ttl: '1h', recacheTokens: 5000 }
+  await turn($)
+  expect(await cacheCell(ui)).toBeUndefined()
+  usage.promptCache = { isWarm: false, expiresAt: 0, ttl: '1h' }
   await turn($)
   expect((await cacheCell(ui))?.text).toBe('cache cold')
 })
 test('an idle session with a cold cache stops redrawing', async ($, on) => {
-  const { clock, draws } = world(on, { usage: { ...USAGE, promptCache: { isWarm: false, ttl: '1h', recacheTokens: 5000 } } })
+  const { clock, draws } = world(on, { usage: { ...USAGE, promptCache: { isWarm: false, expiresAt: 0, ttl: '1h', recacheTokens: 5000 } } })
   await start($)
   await turn($)
   await mount($)
@@ -663,13 +684,13 @@ test('a reading that a /clear overtakes does not bring the old figures back', as
   expect(await ui.find({ type: 'Text', text: '$0.42' })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: 'context n/a' })).toBeDefined()
 })
-test('a weekly reset names its day, a five-hour one only its time', async ($, on) => {
-  world(on, { details: true, usage: { ...USAGE, rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-22T15:40:00Z' }, { kind: 'seven_day', percentUsed: 60, resetsAt: '2026-10-28T15:40:00Z' }] } })
+test('a weekly or spend-limit reset names its day, a five-hour one only its time', async ($, on) => {
+  world(on, { details: true, usage: { ...USAGE, rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-22T15:40:00Z' }, { kind: 'seven_day', percentUsed: 60, resetsAt: '2026-10-28T15:40:00Z' }, { kind: 'spend_limit', percentUsed: 5, resetsAt: '2026-10-28T15:40:00Z' }] } })
   await start($)
   await turn($)
   const ui = await mount($)
   expect((await tile(ui, 'limit-five_hour')).text[2]).toMatch(/^resets \d{1,2}:40 [AP]M$/)
-  expect((await tile(ui, 'limit-seven_day')).text[2]).toMatch(/^resets (Wed|Thu) Oct (28|29), \d{1,2}:40 [AP]M$/)
+  for (const kind of ['seven_day', 'spend_limit']) expect((await tile(ui, `limit-${kind}`)).text[2]).toMatch(/^resets (Wed|Thu) Oct (28|29), \d{1,2}:40 [AP]M$/)
 })
 for (const source of ['resume', 'fork'] as const)
   test(`after a ${source} the band has its menus and Memory button`, async ($, on) => {

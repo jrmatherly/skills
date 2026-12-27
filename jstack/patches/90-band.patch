@@ -1,9 +1,9 @@
 diff --git a/hooks/meter.tsx b/hooks/meter.tsx
 new file mode 100644
-index 0000000..b7329bb
+index 0000000..0323308
 --- /dev/null
 +++ b/hooks/meter.tsx
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,399 @@
 +import { atom, read, update } from 'claude-code'
 +import type { EngineInterface, On, SessionPromptCache, SessionUsage } from 'claude-code'
 +
@@ -58,8 +58,9 @@ index 0000000..b7329bb
 +  return l.kind === 'five_hour' ? `resets ${time}` : `resets ${new Date(l.resetsAt!).toDateString().slice(0, 10)}, ${time}`
 +}
 +function toCache(c: SessionPromptCache | undefined, now: number): Cache | null {
-+  if (!c) return null
-+  const minutesLeft = c.isWarm && c.expiresAt !== undefined ? Math.max(0, Math.ceil((c.expiresAt - now) / 60_000)) : 0
++  // An expired cache still has its expiresAt; without one nothing was cached, as with caching turned off
++  if (c?.expiresAt === undefined) return null
++  const minutesLeft = c.isWarm ? Math.max(0, Math.ceil((c.expiresAt - now) / 60_000)) : 0
 +  return { minutesLeft, isLow: minutesLeft <= (c.ttl === '1h' ? 10 : 1), recacheTokens: minutesLeft === 0 ? (c.recacheTokens ?? null) : null }
 +}
 +function cacheText(c: Cache): string {
@@ -74,7 +75,8 @@ index 0000000..b7329bb
 +    ...m,
 +    startedAt: usage.startedAt,
 +    costUsd: usage.cost?.usd ?? m.costUsd,
-+    contextPercent: usage.context.percent ?? m.contextPercent,
++    // Absent from a compaction to the next reply: the old fill would be wrong by then
++    contextPercent: usage.context.percent ?? null,
 +    limits: usage.rateLimits,
 +    cache: toCache(usage.promptCache, now),
 +  }
@@ -280,6 +282,8 @@ index 0000000..b7329bb
 +  const details = (await $.store.get('details')) === true
 +  const agentsOpen = (await $.store.get('agentsOpen')) === true
 +  await update($, meter, prev => ({ ...(reset ? EMPTY : prev), commands, levelPath, boardPath, hasCheck, memoryConfig, details, agentsOpen }))
++  // Not on a /clear, where the engine may still answer for the session it ends
++  if (!reset) await refresh($).catch(() => undefined)
 +}
 +
 +export function registerMeter(on: On): void {
@@ -367,7 +371,7 @@ index 0000000..b7329bb
 +          ) : null}
 +          <Button key="details" plain label={m.details ? 'Less' : 'More'} onPress={() => toggle($, 'details')} />
 +        </Box>
-+        {m.details && (m.turns > 0 || m.costUsd !== null) ? (
++        {m.details && (m.turns > 0 || m.costUsd) ? (
 +          // No width: Desktop shrinks every cell of a sized row to an ellipsis, so the row wraps instead
 +          <Box key="metrics" flexDirection="row" flexWrap="wrap" columnGap={3} rowGap={1}>
 +            {tiles.map(t => (
@@ -547,10 +551,10 @@ index 38860eb..e88a2a8 100644
  Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
 diff --git a/tests/meter-band.test.tsx b/tests/meter-band.test.tsx
 new file mode 100644
-index 0000000..f385178
+index 0000000..2054148
 --- /dev/null
 +++ b/tests/meter-band.test.tsx
-@@ -0,0 +1,681 @@
+@@ -0,0 +1,702 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf, SessionUsage } from 'claude-code'
@@ -1085,8 +1089,9 @@ index 0000000..f385178
 +  }
 +})
 +test('expanded before the first turn draws no metrics row', async ($, on) => {
-+  world(on, { details: true })
++  const { clock } = world(on, { details: true, usage: { ...USAGE, cost: { usd: 0 } } })
 +  await start($)
++  await clock.advance(TICK)
 +  const ui = await mount($)
 +  expect(await ui.find({ key: 'metrics' })).toBeUndefined()
 +  expect(await ui.find({ key: 'actions' })).toBeDefined()
@@ -1121,6 +1126,23 @@ index 0000000..f385178
 +  expect((await tile(ui, 'limit-five_hour')).text).toEqual(['5h quota', '44%'])
 +  // Turns are counted when they end, not when the figures are read
 +  expect((await tile(ui, 'turns')).text).toEqual(['turns', '0'])
++})
++test('a resumed session has its figures from the start', async ($, on) => {
++  world(on, { details: true })
++  await start($)
++  const ui = await mount($)
++  expect(await ui.find({ type: 'Text', text: 'context 38%' })).toBeDefined()
++  expect((await tile(ui, 'cost')).text).toEqual(['cost', '$0.42'])
++})
++test('a compaction, which leaves no fill until the next reply, drops the old one', async ($, on) => {
++  const w: World = { usage: { ...USAGE } }
++  const { clock } = world(on, w)
++  await start($)
++  await turn($)
++  const ui = await mount($)
++  w.usage = { ...USAGE, context: { window: 200000 } }
++  await clock.advance(TICK)
++  expect(await ui.find({ type: 'Text', text: 'context n/a' })).toBeDefined()
 +})
 +test('a restart seen by the timer first clears the counters once, and the next turn counts', async ($, on) => {
 +  const usage = { ...USAGE }
@@ -1183,19 +1205,22 @@ index 0000000..f385178
 +  expect((await cacheCell(ui))?.text).toBe('cache 1m')
 +  expect((await cacheCell(ui))?.props.color).toBe('warning')
 +})
-+test('no cache figure draws nothing, and a cold one of unknown size only says cold', async ($, on) => {
++test('no cache figure, or caching turned off, draws nothing, and a cold one of unknown size only says cold', async ($, on) => {
 +  const usage: SessionUsage = { ...USAGE }
 +  world(on, { usage })
 +  await start($)
 +  await turn($)
 +  const ui = await mount($)
 +  expect(await cacheCell(ui)).toBeUndefined()
-+  usage.promptCache = { isWarm: false, ttl: '1h' }
++  usage.promptCache = { isWarm: false, ttl: '1h', recacheTokens: 5000 }
++  await turn($)
++  expect(await cacheCell(ui)).toBeUndefined()
++  usage.promptCache = { isWarm: false, expiresAt: 0, ttl: '1h' }
 +  await turn($)
 +  expect((await cacheCell(ui))?.text).toBe('cache cold')
 +})
 +test('an idle session with a cold cache stops redrawing', async ($, on) => {
-+  const { clock, draws } = world(on, { usage: { ...USAGE, promptCache: { isWarm: false, ttl: '1h', recacheTokens: 5000 } } })
++  const { clock, draws } = world(on, { usage: { ...USAGE, promptCache: { isWarm: false, expiresAt: 0, ttl: '1h', recacheTokens: 5000 } } })
 +  await start($)
 +  await turn($)
 +  await mount($)
@@ -1216,13 +1241,13 @@ index 0000000..f385178
 +  expect(await ui.find({ type: 'Text', text: '$0.42' })).toBeUndefined()
 +  expect(await ui.find({ type: 'Text', text: 'context n/a' })).toBeDefined()
 +})
-+test('a weekly reset names its day, a five-hour one only its time', async ($, on) => {
-+  world(on, { details: true, usage: { ...USAGE, rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-22T15:40:00Z' }, { kind: 'seven_day', percentUsed: 60, resetsAt: '2026-10-28T15:40:00Z' }] } })
++test('a weekly or spend-limit reset names its day, a five-hour one only its time', async ($, on) => {
++  world(on, { details: true, usage: { ...USAGE, rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-22T15:40:00Z' }, { kind: 'seven_day', percentUsed: 60, resetsAt: '2026-10-28T15:40:00Z' }, { kind: 'spend_limit', percentUsed: 5, resetsAt: '2026-10-28T15:40:00Z' }] } })
 +  await start($)
 +  await turn($)
 +  const ui = await mount($)
 +  expect((await tile(ui, 'limit-five_hour')).text[2]).toMatch(/^resets \d{1,2}:40 [AP]M$/)
-+  expect((await tile(ui, 'limit-seven_day')).text[2]).toMatch(/^resets (Wed|Thu) Oct (28|29), \d{1,2}:40 [AP]M$/)
++  for (const kind of ['seven_day', 'spend_limit']) expect((await tile(ui, `limit-${kind}`)).text[2]).toMatch(/^resets (Wed|Thu) Oct (28|29), \d{1,2}:40 [AP]M$/)
 +})
 +for (const source of ['resume', 'fork'] as const)
 +  test(`after a ${source} the band has its menus and Memory button`, async ($, on) => {

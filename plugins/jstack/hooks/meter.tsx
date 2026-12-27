@@ -52,8 +52,9 @@ function resetText(l: Limit): string | undefined {
   return l.kind === 'five_hour' ? `resets ${time}` : `resets ${new Date(l.resetsAt!).toDateString().slice(0, 10)}, ${time}`
 }
 function toCache(c: SessionPromptCache | undefined, now: number): Cache | null {
-  if (!c) return null
-  const minutesLeft = c.isWarm && c.expiresAt !== undefined ? Math.max(0, Math.ceil((c.expiresAt - now) / 60_000)) : 0
+  // An expired cache still has its expiresAt; without one nothing was cached, as with caching turned off
+  if (c?.expiresAt === undefined) return null
+  const minutesLeft = c.isWarm ? Math.max(0, Math.ceil((c.expiresAt - now) / 60_000)) : 0
   return { minutesLeft, isLow: minutesLeft <= (c.ttl === '1h' ? 10 : 1), recacheTokens: minutesLeft === 0 ? (c.recacheTokens ?? null) : null }
 }
 function cacheText(c: Cache): string {
@@ -68,7 +69,8 @@ function withUsage(prev: Meter, usage: SessionUsage, now: number): Meter {
     ...m,
     startedAt: usage.startedAt,
     costUsd: usage.cost?.usd ?? m.costUsd,
-    contextPercent: usage.context.percent ?? m.contextPercent,
+    // Absent from a compaction to the next reply: the old fill would be wrong by then
+    contextPercent: usage.context.percent ?? null,
     limits: usage.rateLimits,
     cache: toCache(usage.promptCache, now),
   }
@@ -274,6 +276,8 @@ export async function syncMeter($: EngineInterface, reset: boolean): Promise<voi
   const details = (await $.store.get('details')) === true
   const agentsOpen = (await $.store.get('agentsOpen')) === true
   await update($, meter, prev => ({ ...(reset ? EMPTY : prev), commands, levelPath, boardPath, hasCheck, memoryConfig, details, agentsOpen }))
+  // Not on a /clear, where the engine may still answer for the session it ends
+  if (!reset) await refresh($).catch(() => undefined)
 }
 
 export function registerMeter(on: On): void {
@@ -361,7 +365,7 @@ export function registerMeter(on: On): void {
           ) : null}
           <Button key="details" plain label={m.details ? 'Less' : 'More'} onPress={() => toggle($, 'details')} />
         </Box>
-        {m.details && (m.turns > 0 || m.costUsd !== null) ? (
+        {m.details && (m.turns > 0 || m.costUsd) ? (
           // No width: Desktop shrinks every cell of a sized row to an ellipsis, so the row wraps instead
           <Box key="metrics" flexDirection="row" flexWrap="wrap" columnGap={3} rowGap={1}>
             {tiles.map(t => (
