@@ -1,0 +1,130 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
+import type { On, RenderPropsOf } from 'claude-code'
+
+const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 160, scroll: { offset: 0, bodyRows: 10 }, view: {} }
+const START = 'The charts start when a turn ends.'
+function world(on: On) {
+  const w = { percent: 18 as number | undefined, panes: [] as string[], kept: [] as unknown[] }
+  mock.env(on, { HOME: '/home/u' })
+  mock.store(on)
+  mock.clock(on)
+  on('session.id', () => ({ value: 'S1' }))
+  on('session.start', () => ({ cwd: '/home/u' }))
+  on('session.cwd', () => ({ value: '/home/u' }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1_000_000, ...(w.percent === undefined ? {} : { percent: w.percent, tokens: w.percent * 10_000 }) }, rateLimits: [] } }))
+  on('tool.register', ($, e) => ({ value: { tool: 'mcp__jstack__' + e.name } }))
+  on('command.list', () => ({ value: [] }))
+  on('fs.read', () => ({ deny: 'missing' }) as never)
+  on('fs.exists', () => ({ value: false }))
+  on('turn.complete', () => ({ text: '' }))
+  on('ui.panes', () => ({ value: w.panes.map(id => ({ id })) }) as never)
+  on('ui.open', ($, e) => { w.panes.push(e.id); return { value: { isPlaced: true } } as never })
+  on('ui.close', ($, e) => { w.panes = w.panes.filter(id => id !== e.id); return { value: undefined } })
+  on('state.set', { plugin: 'jstack', key: 'charts' }, ($, e, next) => { w.kept.push(e.lasts); return next(e) })
+  on('ui.render', () => ({ type: 'Text', props: {}, children: ['below'] }))
+  return w
+}
+const start = ($: Engine) => $.session.start({ surface: 'desktop', isInteractive: true, cwd: '/home/u' })
+const turn = ($: Engine, extra: Record<string, unknown> = {}) =>
+  $.turn.complete({ answer: '', durationMs: 1000, isAborted: false, reason: 'answer', turnId: 't1', usage: { model: 'claude-opus-5-5', input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 3000, cache_creation_input_tokens: 500 }, ...extra } as never)
+const pane = ($: Engine, surface: 'terminal' | 'desktop') => $.ui.mount({ plugin: 'jstack', surface, component: 'Pane', requestId: 'jstack-charts', props: {} as never })
+const lines = async (ui: { findAll: (q: { type: string }) => Promise<{ text: string }[]> }) => (await ui.findAll({ type: 'Text' })).map(t => t.text)
+const sources = async (ui: { findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown> }[]> }) => (await ui.findAll({ type: 'Svg' })).map(s => String(s.props.source))
+
+test('the Charts button opens the panel, and a second press closes it', async ($, on) => {
+  const w = world(on)
+  await start($)
+  const band = await $.ui.mount({ plugin: 'jstack', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  await band.press({ key: 'charts' })
+  expect(w.panes).toEqual(['jstack-charts'])
+  await band.press({ key: 'charts' })
+  expect(w.panes).toEqual([])
+})
+test('before a turn ends the panel says when it starts', async ($, on) => {
+  world(on)
+  await start($)
+  expect(await lines(await pane($, 'desktop'))).toEqual([START])
+})
+test('the terminal lists each turn and each model, and adds up the turns of one model', async ($, on) => {
+  const w = world(on)
+  await start($)
+  await turn($)
+  w.percent = 63
+  await turn($)
+  const drawn = await lines(await pane($, 'terminal'))
+  expect(drawn).toContain('63% full at the last turn: 630.0k of 1.0M tokens')
+  expect(drawn).toContain('18% 63%')
+  expect(drawn).toContain('opus-5-5: 3.0k new, 400 out, 6.0k cached')
+})
+test('a subagent adds its tokens under its own model, and no context reading', async ($, on) => {
+  world(on)
+  await start($)
+  await turn($)
+  await turn($, { agentId: 'a1', usage: { model: 'us.anthropic.claude-sonnet-5-5-v1', input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } })
+  const drawn = await lines(await pane($, 'terminal'))
+  expect(drawn).toContain('18%')
+  expect(drawn).toContain('sonnet-5-5-v1: 10 new, 20 out, 0 cached')
+})
+test('an interrupted turn with no usage still counts its context, and one with neither changes nothing', async ($, on) => {
+  const w = world(on)
+  await start($)
+  await turn($, { usage: undefined })
+  w.percent = undefined
+  await turn($, { usage: undefined })
+  expect(w.kept.length).toBe(1)
+  expect(await lines(await pane($, 'terminal'))).toContain('18%')
+})
+test('the panel open during a turn draws the new bar when it ends', async ($, on) => {
+  const w = world(on)
+  await start($)
+  await turn($)
+  const ui = await pane($, 'desktop')
+  expect((await sources(ui))[0]).toContain('Latest turn: 18%')
+  w.percent = 40
+  await turn($)
+  const [context] = await sources(ui)
+  expect(context).toContain('Latest turn: 40%')
+  expect(context).toContain('1 turn ago: 18%')
+})
+test('desktop draws both charts, with a model name that is markup escaped', async ($, on) => {
+  world(on)
+  await start($)
+  await turn($, { usage: { model: '<b>&"x', input_tokens: 1, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } })
+  const [context, models] = await sources(await pane($, 'desktop'))
+  expect(context!.startsWith('<svg')).toBe(true)
+  expect(models).toContain('&#60;b&#62;')
+  expect(models!.includes('<b>')).toBe(false)
+  expect((context! + models!).includes('NaN')).toBe(false)
+})
+test('a model name with a control character still draws, and a date is left off the label', async ($, on) => {
+  world(on)
+  await start($)
+  const spent = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
+  await turn($, { usage: { model: 'claude-a\u0007b', ...spent } })
+  await turn($, { usage: { model: 'claude-haiku-4-5-20251001', ...spent } })
+  expect(await lines(await pane($, 'terminal'))).toContain('a b: 1 new, 1 out, 0 cached')
+  const [, models] = await sources(await pane($, 'desktop'))
+  expect(models).toContain('>haiku-4-5</text>')
+  expect(models).toContain('<title>haiku-4-5-20251001: ')
+})
+test('with a context reading and no tokens yet, only the context chart draws', async ($, on) => {
+  world(on)
+  await start($)
+  await turn($, { usage: undefined })
+  const ui = await pane($, 'desktop')
+  expect((await sources(ui)).length).toBe(1)
+  expect((await lines(ui)).some(l => l.startsWith('Tokens by model'))).toBe(false)
+  expect((await ui.find({ type: 'Svg' }))?.props.isInteractive).toBe(true)
+})
+test('the figures are kept with the conversation, for the last 40 turns', async ($, on) => {
+  const w = world(on)
+  await start($)
+  for (let i = 1; i <= 41; i++) {
+    w.percent = i
+    await turn($)
+  }
+  expect(w.kept.every(k => k === 'transcript')).toBe(true)
+  const shown = (await lines(await pane($, 'terminal'))).find(l => l.startsWith('2% 3%'))
+  expect(shown?.split(' ').length).toBe(40)
+})

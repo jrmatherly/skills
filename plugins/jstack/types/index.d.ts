@@ -32,8 +32,15 @@ export type Meter = {
   agentsOpen: boolean
 }
 
+// Percent of the context window at the end of each main turn, oldest first; the last reading in tokens; and each model's tokens
+export type Charts = {
+  turns: number[]
+  context: { tokens: number; window: number } | null
+  models: Record<string, { fresh: number; output: number; cached: number }>
+}
+
 declare module 'claude-code' {
   interface PluginState {
-    jstack: { board: Board | null; meter: Meter }
+    jstack: { board: Board | null; meter: Meter; charts: Shaped<Charts> }
   }
 }

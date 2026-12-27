@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, SessionPromptCache, SessionUsage } from 'claude-code'
 
 import type { Cache, Limit, Meter } from '../types'
+import { countTurn, registerCharts, short, toggleCharts } from './charts'
 
 const EMPTY: Meter = {
   startedAt: null,
@@ -32,7 +33,6 @@ const COMMANDS = [
 ]
 const QUOTA: Record<string, string> = { five_hour: '5h quota', seven_day: '7d quota' }
 
-const short = (n: number) => (n < 1000 ? `${n}` : n < 1e6 ? `${(n / 1e3).toFixed(1)}k` : `${(n / 1e6).toFixed(1)}M`)
 function elapsed(ms: number): string {
   const s = Math.round(ms / 1000)
   if (s < 60) return `${s}s`
@@ -75,19 +75,21 @@ function withUsage(prev: Meter, usage: SessionUsage, now: number): Meter {
     cache: toCache(usage.promptCache, now),
   }
 }
-async function readUsage($: EngineInterface): Promise<((m: Meter) => Meter) | null> {
+async function readUsage($: EngineInterface): Promise<{ usage: SessionUsage; now: number } | null> {
   try {
     const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
-    return m => withUsage(m, usage, now)
+    return { usage, now }
   } catch {
     return null
   }
 }
 async function refresh($: EngineInterface): Promise<void> {
   const m = await read($, meter)
-  const apply = await readUsage($)
+  const r = await readUsage($)
+  if (!r) return
+  const apply = (prev: Meter) => withUsage(prev, r.usage, r.now)
   // A write redraws the band, and a draw may probe Hindsight, so only a changed figure is written
-  if (!apply || JSON.stringify(apply(m)) === JSON.stringify(m)) return
+  if (JSON.stringify(apply(m)) === JSON.stringify(m)) return
   // A /clear during the read has reset startedAt, and this reading is of the session before it
   await update($, meter, prev => (prev.startedAt === m.startedAt ? apply(prev) : prev))
 }
@@ -281,10 +283,11 @@ export async function syncMeter($: EngineInterface, reset: boolean): Promise<voi
 }
 
 export function registerMeter(on: On): void {
+  registerCharts(on)
   on('turn.complete', async ($, e, next) => {
-    const apply = e.agentId === undefined ? await readUsage($) : null
+    const r = e.agentId === undefined ? await readUsage($) : null
     await update($, meter, prev => {
-      const m = apply ? apply(prev) : prev
+      const m = r ? withUsage(prev, r.usage, r.now) : prev
       const u = e.usage
       const tokens = u
         ? {
@@ -301,6 +304,7 @@ export function registerMeter(on: On): void {
       }
       return { ...m, tokens, turns: m.turns + 1, busyMs: m.busyMs + e.durationMs }
     })
+    await countTurn($, e.usage, r?.usage ?? null)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -364,6 +368,7 @@ export function registerMeter(on: On): void {
             </Button>
           ) : null}
           <Button key="details" plain label={m.details ? 'Less' : 'More'} onPress={() => toggle($, 'details')} />
+          <Button key="charts" plain label="Charts" onPress={() => toggleCharts($)} />
         </Box>
         {m.details && (m.turns > 0 || m.costUsd) ? (
           // No width: Desktop shrinks every cell of a sized row to an ellipsis, so the row wraps instead
