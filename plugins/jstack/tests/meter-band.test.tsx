@@ -10,7 +10,7 @@ const USAGE: SessionUsage = {
   rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-22T15:40:00Z' }, { kind: 'seven_day', percentUsed: 60 }],
   cost: { usd: 0.42 },
 }
-type World = { commandFails?: boolean; surfaces?: ('terminal' | 'desktop')[]; commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; whileReading?: () => Promise<void> }
+type World = { commandFails?: boolean; surfaces?: ('terminal' | 'desktop')[]; commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; unreadable?: string; whileReading?: () => Promise<void> }
 function world(on: On, w: World = {}) {
   const ran: unknown[] = []
   const toasts: string[] = []
@@ -37,8 +37,8 @@ function world(on: On, w: World = {}) {
   on('command.list', () => ({ value: (w.commands ?? COMMANDS).map(name => ({ name, description: '', source: 'plugin' }) as never) }))
   on('command.run', ($, e) => { if (w.commandFails) throw new Error('gone'); ran.push({ command: e.command, args: e.args }); return { text: '' } })
   on('session.usage', async () => { const value = w.usage ?? USAGE; await w.whileReading?.(); return w.usageDown ? ({ deny: 'refused' } as never) : { value } })
-  on('fs.read', ($, e) => (e.path in files ? { value: files[e.path]! } : ({ deny: 'missing' } as never)))
-  on('fs.exists', ($, e) => ({ value: e.path in files }))
+  on('fs.read', ($, e) => (e.path in files && e.path !== w.unreadable ? { value: files[e.path]! } : ({ deny: 'missing' } as never)))
+  on('fs.exists', ($, e) => (e.path === w.unreadable ? ({ deny: 'refused' } as never) : { value: e.path in files }))
   on('agent.spawn', () => ({ ...(spawned.shift() ?? { model: 'opus' }) }))
   on('turn.complete', () => ({ text: '' }))
   on('turn.step', async function* ($, e) { yield CHUNK as never; return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: USAGE_1 } as never })
@@ -744,6 +744,8 @@ const alts = async (ui: Drawn) => {
   return (await ui.findAll({ type: 'Svg' })).map(n => String(n.props.alt)).filter(a => !controls.has(a))
 }
 const source = async (ui: Drawn, alt: RegExp) => String((await ui.findAll({ type: 'Svg' })).find(n => alt.test(String(n.props.alt)))?.props.source)
+// The hover texts, in the order drawn
+const tips = async (ui: { findAll: (q: { type: string }) => Promise<{ text: string; props: Record<string, unknown> }[]> }) => (await ui.findAll({ type: 'Box' })).filter(b => b.props.display === 'none').map(b => b.text)
 // The mock clock starts at 0, so these windows are 53% and 12% through
 const LIMITS: SessionUsage['rateLimits'] = [{ kind: 'five_hour', percentUsed: 20, resetsAt: new Date(140 * MIN).toISOString() }, { kind: 'seven_day', percentUsed: 82, resetsAt: new Date(148 * 60 * MIN).toISOString() }]
 test('Desktop draws a pill per figure, and the terminal none', async ($, on) => {
@@ -856,9 +858,9 @@ test('in Desktop every pill, figure or control, has its hover text, and the term
   const ui = await mount($, 'desktop')
   await ui.press({ key: 'actions' })
   expect(await ui.findAll({ type: 'Select' })).toEqual([])
-  const cards = (await ui.findAll({ type: 'Box' })).filter(b => b.props.display === 'none')
+  const cards = await tips(ui)
   expect(cards.length).toBe((await ui.findAll({ type: 'Svg' })).length)
-  expect(cards.every(c => c.text.length > 10)).toBe(true)
+  expect(cards.every(c => c.length > 10)).toBe(true)
   // The kit's lookup leaves `hover` out of the props, so it is counted in the drawing
   expect(JSON.stringify(await ui.drawn()).split('"hover":{"display":"flex"}').length - 1).toBe(cards.length)
   expect(await ui.find({ type: 'Text', text: 'Hindsight memory is running on this machine. Press to open its dashboard.' })).toBeDefined()
@@ -961,6 +963,177 @@ test('a pick whose command cannot run says so', async ($, on) => {
   const ui = await mount($, 'desktop')
   await ui.press({ key: 'actions' })
   await ui.press({ key: 'action:simplify' })
-  expect(toasts.length).toBe(1)
-  expect(toasts[0]).toMatch(/^could not run the command: /)
+  await ui.press({ key: 'level' })
+  await ui.press({ key: 'level:lite' })
+  expect(toasts.length).toBe(2)
+  expect(toasts.every(t => t.startsWith('could not run the command: '))).toBe(true)
+})
+test('in Desktop the open menu and the chosen level are filled, and nothing else is', async ($, on) => {
+  world(on)
+  await start($)
+  const ui = await mount($, 'desktop')
+  const filled = async () => (await ui.findAll({ type: 'Svg' })).filter(n => String(n.props.source).includes('.o{fill:#00000017')).map(n => n.props.alt)
+  expect(await filled()).toEqual([])
+  await ui.press({ key: 'level' })
+  expect(await filled()).toEqual(['Level: full', 'full'])
+  await ui.press({ key: 'actions' })
+  expect(await filled()).toEqual(['Actions'])
+})
+test('the hover texts of the figures say what each one means', async ($, on) => {
+  world(on, { usage: { ...USAGE, rateLimits: [...LIMITS, { kind: 'spend_limit', percentUsed: 9 }], promptCache: { isWarm: true, expiresAt: 43 * MIN, ttl: '1h' } }, details: true, spawned: [{ model: 'claude-opus-5-5', agentId: 'a1' }] })
+  await start($)
+  await spawn($)
+  await turn($)
+  const ui = await mount($, 'desktop')
+  await ui.press({ key: 'agents' })
+  const drawn = await tips(ui)
+  expect(drawn.slice(0, drawn.indexOf('Ponytail: how hard Claude aims for the smallest change. Press to choose.'))).toEqual([
+    'Context window: 38% full. Amber from 60%, red from 85%.',
+    'Prompt cache: 43m until it expires. A message sent before then reuses it and costs less.',
+    '5h quota: 20% used. The mark is the time passed, 53%: a bar beyond it uses the quota faster than it lasts. Resets in 2h 20m.',
+    '7d quota: 82% used. The mark is the time passed, 12%: a bar beyond it uses the quota faster than it lasts. Resets in 6d 4h.',
+    'spend quota: 9% used.',
+    'Tokens sent to Claude that were not in the cache, since the session started or was resumed. Subagents included.',
+    'Tokens Claude wrote since the session started or was resumed. Subagents included.',
+    'Tokens read from the prompt cache, which cost less, since the session started or was resumed. Subagents included.',
+    'What the whole session has cost so far. An estimate, not your bill.',
+    'Subagents: running now, and finished.',
+    'Turns finished since the session started or was resumed.',
+    'How long Claude worked in the turns finished since the session started or was resumed.',
+    'When your 5h quota starts again.',
+    'When your 7d quota starts again.',
+    'A running subagent: its type and its model.',
+  ])
+})
+test('the hover texts of the controls say what a press does', async ($, on) => {
+  world(on, { spawned: [{ model: 'claude-opus-5-5', agentId: 'a1' }] })
+  await start($)
+  await spawn($)
+  const ui = await mount($, 'desktop')
+  const controls = async () => { const t = await tips(ui); return t.slice(t.findIndex(x => x.startsWith('Ponytail:'))) }
+  await ui.press({ key: 'level' })
+  expect(await controls()).toEqual([
+    'Ponytail: how hard Claude aims for the smallest change. Press to choose.',
+    'Press to choose a command to run: Simplify, Review, Remember, Board, Check.',
+    'Show the weekly quota, the turns, the agent time and when each quota resets.',
+    'Open or close a panel with the context per turn and the tokens per model.',
+    'List the running subagents.',
+    'Turn Ponytail off.',
+    'Set Ponytail to lite.',
+    'Set Ponytail to full.',
+    'Set Ponytail to ultra.',
+  ])
+  await ui.press({ key: 'actions' })
+  await ui.press({ key: 'details' })
+  await ui.press({ key: 'agents' })
+  const open = await controls()
+  expect(open[2]).toBe('Hide the weekly quota, the turns, the agent time and when each quota resets.')
+  expect(open[4]).toBe('Hide the running subagents.')
+  expect(open.slice(5)).toEqual([
+    'Have Claude simplify the code that changed.',
+    'Have Claude review the current change for bugs.',
+    'Save a handoff note for the next session.',
+    "Open Ponytail's task board.",
+    'Run `pnpm check` in this folder.',
+  ])
+})
+test('the hover texts say what is missing: no context yet and a cold cache', async ($, on) => {
+  const usage: SessionUsage = { startedAt: 0, context: { window: 200000 }, rateLimits: [], promptCache: { isWarm: false, expiresAt: 0, ttl: '1h', recacheTokens: 219982 } }
+  const { clock } = world(on, { usage })
+  await start($)
+  const ui = await mount($, 'desktop')
+  expect((await tips(ui)).slice(0, 2)).toEqual(['How full the context window is. Known after the next reply.', 'The prompt cache has expired. The next message caches 220.0k tokens again.'])
+  usage.promptCache = { isWarm: false, expiresAt: 0, ttl: '1h' }
+  await clock.advance(TICK)
+  expect((await tips(ui))[1]).toBe('The prompt cache has expired. The next message caches the conversation again.')
+})
+for (const [name, w, tip] of [
+  ['down', { memory: MEMORY, daemonDown: true }, 'Hindsight memory on this machine does not answer. Press to start it and open its dashboard.'],
+  ['off', { memory: '{"disabled":true}' }, 'Hindsight memory is switched off: `disabled` is set in its config file.'],
+  ['unreadable', { memory: '{nope' }, 'Hindsight memory: its config file could not be read.'],
+  ['on your own server', { memory: REMOTE }, 'Hindsight memory is running on your own server.'],
+  ['down on your own server', { memory: REMOTE, daemonDown: true }, 'Hindsight memory on your own server does not answer.'],
+] as [string, World, string][])
+  test(`the hover text of a Memory that is ${name}`, async ($, on) => {
+    world(on, w)
+    await start($)
+    expect((await tips(await mount($, 'desktop'))).filter(t => t.startsWith('Hindsight'))).toEqual([tip])
+  })
+test('a quota of an unknown kind keeps only the letters and digits of its name', async ($, on) => {
+  world(on, { usage: { ...USAGE, rateLimits: [{ kind: 'seven_day_opus', percentUsed: 7 }, { kind: '<b>&team</b>_limit', percentUsed: 8 }] as never } })
+  await start($)
+  const ui = await mount($, 'desktop')
+  expect((await alts(ui)).filter(a => a.includes('quota'))).toEqual(['seven day opus quota 7% used', 'b team b quota 8% used'])
+})
+test('a terminal menu whose command cannot run says so and draws the real level again', async ($, on) => {
+  const { toasts, draws } = world(on, { commandFails: true })
+  await start($)
+  const ui = await mount($)
+  const before = draws.count
+  await ui.select({ key: 'level', value: 'lite' })
+  expect(draws.count).toBe(before + 1)
+  await ui.select({ key: 'actions', value: 'simplify' })
+  expect(toasts.length).toBe(2)
+  expect(toasts.every(t => t.startsWith('could not run the command: '))).toBe(true)
+})
+test('Level is off without its file, and n/a when the file cannot be read or names no known level', async ($, on) => {
+  const flag = '/home/u/.claude/.ponytail-active'
+  const w: World = { unreadable: flag }
+  const { files, ran } = world(on, w)
+  await start($)
+  const shown = async () => (await (await mount($, 'desktop')).find({ key: 'level' }))?.props.label
+  expect(await shown()).toBe('Level: n/a')
+  expect(await tips(await mount($, 'desktop'))).toContain('Ponytail: its level file could not be read or names no known level. Press to choose a level.')
+  w.unreadable = undefined
+  files[flag] = 'extreme\n'
+  expect(await shown()).toBe('Level: n/a')
+  const ui = await mount($)
+  expect((await ui.find({ key: 'level' }))?.props.value).toBe('n/a')
+  expect(((await ui.find({ key: 'level' }))?.props.options as { value: string }[]).map(o => o.value)).toEqual(['n/a', 'off', 'lite', 'full', 'ultra'])
+  await ui.select({ key: 'level', value: 'n/a' })
+  await ui.select({ key: 'level', value: 'lite' })
+  expect(ran).toEqual([{ command: 'ponytail:ponytail', args: 'lite' }])
+  delete files[flag]
+  expect(await shown()).toBe('Level: off')
+})
+test('figures that fail to read three times in a row say so, stay, redraw no more, and recover', async ($, on) => {
+  const w: World = { usage: { ...USAGE, promptCache: { isWarm: false, expiresAt: 0, ttl: '1h' } } }
+  const { clock, draws } = world(on, w)
+  await start($)
+  await turn($)
+  const ui = await mount($)
+  const desk = await mount($, 'desktop')
+  const stale = async () => [(await ui.find({ type: 'Text', text: 'not updating' }))?.props.color, (await alts(desk)).includes('Figures not updating')]
+  const figures = await alts(desk)
+  const quiet = draws.count
+  w.usageDown = true
+  await clock.advance(2 * TICK)
+  expect(await stale()).toEqual([undefined, false])
+  // A miss that shows nothing draws nothing
+  expect(draws.count).toBe(quiet)
+  await clock.advance(TICK)
+  expect(await stale()).toEqual(['warning', true])
+  expect((await tips(desk))[0]).toBe('The last few readings of the context, cache, cost and quota failed, so these figures may be out of date.')
+  expect(await alts(desk)).toEqual(['Figures not updating', ...figures])
+  expect(await ui.find({ type: 'Text', text: 'context 38%' })).toBeDefined()
+  const settled = draws.count
+  await clock.advance(60 * MIN)
+  expect(draws.count).toBe(settled)
+  w.usageDown = false
+  await clock.advance(TICK)
+  expect(await stale()).toEqual([undefined, false])
+})
+test('a failed reading at session start is not one of the three, and a /clear does not hide that the readings fail', async ($, on) => {
+  const { clock } = world(on, { usageDown: true })
+  await start($)
+  const ui = await mount($, 'desktop')
+  const isShown = async () => (await alts(ui)).includes('Figures not updating')
+  await clock.advance(2 * TICK)
+  expect(await isShown()).toBe(false)
+  await clock.advance(TICK)
+  expect(await isShown()).toBe(true)
+  await $.classic.SessionStart({ source: 'clear' })
+  expect(await isShown()).toBe(false)
+  await clock.advance(TICK)
+  expect(await isShown()).toBe(true)
 })

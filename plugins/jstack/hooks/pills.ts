@@ -110,6 +110,7 @@ export function stepPill(b: Board): Pill {
 // The weekly quota moves slowly, so it shows only with More
 export function pills(m: Meter): Pill[] {
   const out: Pill[] = []
+  if (m.isStale) out.push(pill('stale', 'Figures not updating', 'sand', [{ bold: 'not updating', isLow: true }], 'The last few readings of the context, cache, cost and quota failed, so these figures may be out of date.'))
   if (m.contextPercent === null) out.push(pill('context', 'Context not known yet', 'blue', [{ dim: 'ctx n/a' }], 'How full the context window is. Known after the next reply.'))
   else {
     const p = Math.round(m.contextPercent)
