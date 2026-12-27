@@ -37,7 +37,11 @@ test('set, done and skip draw the row on both surfaces, and the list stays out o
   expect(first.result).toBe('Feature\n1. [ ] Name the shape\n2. [ ] Write the test\n3. [ ] Implement')
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await mount($, surface)
-    expect(await ui.find({ type: 'Text', text: 'Feature · step 1/3 · 0 done: Name the shape' })).toBeDefined()
+    if (surface === 'terminal') expect(await ui.find({ type: 'Text', text: 'Feature · step 1/3 · 0 done: Name the shape' })).toBeDefined()
+    else {
+      expect((await ui.find({ type: 'Svg' }))?.props.alt).toBe('Feature: step 1 of 3')
+      expect(await ui.find({ type: 'Text', text: 'Name the shape' })).toBeDefined()
+    }
     expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
     await ui.unmount()
   }
@@ -46,6 +50,8 @@ test('set, done and skip draw the row on both surfaces, and the list stays out o
   expect(skipped.result).toContain('2. [-] Write the test (skip: covered by the existing suite)')
   const ui = await mount($, 'terminal')
   expect(await ui.find({ type: 'Text', text: 'Feature · step 3/3 · 1 done: Implement' })).toBeDefined()
+  // Two of three closed: 29.3 of the gauge's 44
+  expect(String((await (await mount($, 'desktop')).find({ type: 'Svg' }))?.props.source)).toMatch(/width="29.3".*>3\/3<\/text>/)
   await ui.unmount()
   expect([...saved.keys()]).toEqual([])
 })
@@ -167,7 +173,7 @@ test('control characters and line breaks in a step become one space, so the band
   expect((await call($, { op: 'show' })).result).toBe('Fea ture\n1. [ ] a [31mred b\n2. [-] Next (skip: not needed)')
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await mount($, surface)
-    expect(await ui.find({ type: 'Text', text: 'Fea ture · step 1/2 · 0 done: a [31mred b' })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: surface === 'terminal' ? 'Fea ture · step 1/2 · 0 done: a [31mred b' : 'a [31mred b' })).toBeDefined()
     await ui.unmount()
   }
 })

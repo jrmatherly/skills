@@ -3,7 +3,7 @@ import type { Engine } from 'claude-code/testing'
 import type { On, RenderPropsOf } from 'claude-code'
 
 const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 160, scroll: { offset: 0, bodyRows: 10 }, view: {} }
-const START = 'The charts start when a turn ends.'
+const START = 'The charts start with the first reply.'
 function world(on: On) {
   const w = { percent: 18 as number | undefined, panes: [] as string[], canPlace: true, isShown: true, toasts: [] as string[], opened: 0, kept: [] as unknown[] }
   mock.env(on, { HOME: '/home/u' })
@@ -11,6 +11,7 @@ function world(on: On) {
   mock.clock(on)
   on('session.id', () => ({ value: 'S1' }))
   on('session.start', () => ({ cwd: '/home/u' }))
+  on('session.surfaces', () => ({ value: ['desktop'] }))
   on('session.cwd', () => ({ value: '/home/u' }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1_000_000, ...(w.percent === undefined ? {} : { percent: w.percent, tokens: w.percent * 10_000 }) }, rateLimits: [] } }))
   on('tool.register', ($, e) => ({ value: { tool: 'mcp__jstack__' + e.name } }))
@@ -61,8 +62,15 @@ test('where no panel can be drawn the button says so and leaves none waiting', a
   expect(w.panes).toEqual([])
   expect(w.toasts).toEqual(['the charts cannot be shown here'])
 })
-test('before a turn ends the panel says when it starts', async ($, on) => {
+test('during the first turn the panel draws the context so far', async ($, on) => {
   world(on)
+  await start($)
+  const ui = await pane($, 'desktop')
+  expect((await lines(ui)).slice(0, 2)).toEqual(['Context so far', '18% full'])
+  expect((await sources(ui))[0]).toContain('So far: 18%')
+})
+test('before any reading the panel says when it starts', async ($, on) => {
+  world(on).percent = undefined
   await start($)
   expect(await lines(await pane($, 'desktop'))).toEqual([START])
 })
@@ -152,6 +160,8 @@ test('with a context reading and no tokens yet, only the context chart draws', a
   expect((await sources(ui)).length).toBe(1)
   expect((await lines(ui)).some(l => l.startsWith('Tokens by model'))).toBe(false)
   expect((await ui.find({ type: 'Svg' }))?.props.isInteractive).toBe(true)
+  // Without a height Desktop squeezes an interactive drawing into 150 px
+  expect((await ui.find({ type: 'Svg' }))?.props.height).toBe(212)
 })
 test('the figures are kept with the conversation, for the last 40 turns', async ($, on) => {
   const w = world(on)

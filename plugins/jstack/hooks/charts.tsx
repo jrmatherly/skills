@@ -2,15 +2,18 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, SessionUsage, TurnUsage } from 'claude-code'
 
 import type { Charts } from '../types'
+import { EMPTY } from './empty'
 
 const PANE = 'jstack-charts'
 const TURNS = 40
 const NONE: Charts = { turns: [], context: null, models: {} }
 const charts = atom({ plugin: 'jstack', key: 'charts' } as const, NONE, { shape: 'charts-1' })
+const meter = atom({ plugin: 'jstack', key: 'meter' } as const, EMPTY)
 
 export const short = (n: number) => (n < 1000 ? `${n}` : n < 1e6 ? `${(n / 1e3).toFixed(1)}k` : `${(n / 1e6).toFixed(1)}M`)
-const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
-// A control character makes the engine refuse the whole panel
+// A control character makes the engine refuse the whole band, and a line break splits the row
+export const clean = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim()
+export const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 const nameOf = (model: string) => model.replace(/\p{Cc}+/gu, ' ').replace(/^.*?claude-/, '')
 
 // The turn's own figures. usage is null for a subagent's turn, whose context is not the main one
@@ -48,6 +51,9 @@ export async function toggleCharts($: EngineInterface): Promise<void> {
 }
 
 const W = 560
+// Given to the Svg too: without one Desktop drew these about 150 px high, whatever the types say of the markup's own height
+const CONTEXT_H = 212
+const modelsHeight = (rows: number) => 48 + rows * 28
 // The drawing has its own surface, so its inks stay readable when the app's theme and the system's differ
 const svg = (h: number, body: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${h}" width="${W}" height="${h}" font-family="system-ui, sans-serif" font-size="12"><style>
@@ -55,7 +61,7 @@ const svg = (h: number, body: string) =>
 @media (prefers-color-scheme: dark){.s{fill:#191919}.t{fill:#efefef}.m{fill:#9c9c9c}.b{fill:#338ced}.g{stroke:#303030}.a{stroke:#474747}.r{stroke:#9c9c9c}.o{stroke:#191919}.h:hover{fill:#efefef1f}}
 </style><rect class="s" width="${W}" height="${h}" rx="8"/>${body}</svg>`
 
-function contextChart(turns: number[]): string {
+function contextChart(turns: number[], newest: string): string {
   const top = 24, base = 184, left = 44, right = W - 16
   const y = (p: number) => base - ((base - top) * Math.min(100, p)) / 100
   const slot = (right - left) / Math.max(turns.length, 12)
@@ -70,10 +76,10 @@ function contextChart(turns: number[]): string {
   const label = turns.length < 6 ? `x="${right}" text-anchor="end"` : `x="${left + 4}"`
   const limit = `<line class="r" x1="${left}" x2="${right}" y1="${y(85)}" y2="${y(85)}" stroke-width="1.5" stroke-dasharray="6 4"/><text class="m o" ${label} y="${y(85) - 5}">nearly full, 85%</text>`
   const now = `<text class="t o" x="${left + slot * (last + 0.5)}" y="${y(turns[last]!) - 6}" text-anchor="middle" font-weight="600">${turns[last]}%</text>`
-  const hits = turns.map((p, i) => `<rect class="h" x="${left + slot * i}" y="${top}" width="${slot}" height="${base - top}"><title>${i === last ? 'Latest turn' : last - i === 1 ? '1 turn ago' : `${last - i} turns ago`}: ${p}%</title></rect>`)
+  const hits = turns.map((p, i) => `<rect class="h" x="${left + slot * i}" y="${top}" width="${slot}" height="${base - top}"><title>${i === last ? newest : last - i === 1 ? '1 turn ago' : `${last - i} turns ago`}: ${p}%</title></rect>`)
   // Under the last bar, which is far from the right edge early in a session; `older` needs room beside it
-  const ends = `${turns.length < 4 ? '' : `<text class="m" x="${left}" y="203">older</text>`}<text class="m" x="${Math.max(left + 60, left + slot * turns.length)}" y="203" text-anchor="end">latest turn</text>`
-  return svg(212, [...grid, ...bars, limit, now, ...hits, ends].join(''))
+  const ends = `${turns.length < 4 ? '' : `<text class="m" x="${left}" y="203">older</text>`}<text class="m" x="${Math.max(left + 60, left + slot * turns.length)}" y="203" text-anchor="end">${newest.toLowerCase()}</text>`
+  return svg(CONTEXT_H, [...grid, ...bars, limit, now, ...hits, ends].join(''))
 }
 type Row = [name: string, fresh: number, output: number, cached: number]
 const HEADS = ['New input', 'Output', 'Cached input']
@@ -89,30 +95,33 @@ function modelChart(rows: Row[]): string {
     }).join('')}`
   })
   const names = rows.map((r, i) => `<text class="t" x="16" y="${49 + i * 28}">${esc(r[0].replace(/-\d{8}$/, '').slice(0, 16))}</text>`)
-  return svg(48 + rows.length * 28, [...cells, ...names].join(''))
+  return svg(modelsHeight(rows.length), [...cells, ...names].join(''))
 }
 
 export function registerCharts(on: On): void {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { turns, context, models } = await read($, charts)
+    const { turns: finished, context, models } = await read($, charts)
+    // Until a turn has ended with a reading, the band's own stands in
+    const early = finished.length === 0 ? (await read($, meter)).contextPercent : null
+    const turns = early === null ? finished : [early]
     const { Box, Text } = $.ui.resolve(e)
     // The terminal has no Svg, so it gets the same figures as text
     const Svg = e.surface === 'desktop' ? $.ui.resolve(e).Svg : null
     const rows = Object.entries(models)
       .map(([model, t]): Row => [nameOf(model), t.fresh, t.output, t.cached])
       .sort((a, b) => b[1] + b[2] + b[3] - a[1] - a[2] - a[3])
-    if (turns.length === 0 && rows.length === 0) return <Text dimColor>The charts start when a turn ends.</Text>
-    const now = turns.length === 0 ? 'No reading yet' : `${turns.at(-1)}% full at the last turn${context ? `: ${short(context.tokens)} of ${short(context.window)} tokens` : ''}`
+    if (turns.length === 0 && rows.length === 0) return <Text dimColor>The charts start with the first reply.</Text>
+    const now = early !== null ? `${early}% full` : turns.length === 0 ? 'No reading yet' : `${turns.at(-1)}% full at the last turn${context ? `: ${short(context.tokens)} of ${short(context.window)} tokens` : ''}`
     const lines = rows.map(([name, fresh, output, cached]) => `${name}: ${short(fresh)} new, ${short(output)} out, ${short(cached)} cached`)
     return (
       <Box flexDirection="column">
-        <Text weight="semibold">Context at the end of each turn</Text>
+        <Text weight="semibold">{early === null ? 'Context at the end of each turn' : 'Context so far'}</Text>
         <Text dimColor>{now}</Text>
-        {turns.length === 0 ? null : Svg ? <Svg key="context" source={contextChart(turns)} alt={`Context per turn, oldest first: ${turns.map(p => `${p}%`).join(', ')}`} isInteractive /> : <Text>{turns.map(p => `${p}%`).join(' ')}</Text>}
+        {turns.length === 0 ? null : Svg ? <Svg key="context" height={CONTEXT_H} source={contextChart(turns, early === null ? 'Latest turn' : 'So far')} alt={`Context per turn, oldest first: ${turns.map(p => `${p}%`).join(', ')}`} isInteractive /> : <Text>{turns.map(p => `${p}%`).join(' ')}</Text>}
         {rows.length > 0 ? <Text> </Text> : null}
         {rows.length > 0 ? <Text weight="semibold">Tokens by model, subagents included</Text> : null}
         {Svg && rows.length > 0 ? <Text dimColor>Each column has its own scale</Text> : null}
-        {Svg && rows.length > 0 ? <Svg key="models" source={modelChart(rows)} alt={lines.join('; ')} isInteractive /> : lines.map(l => <Text key={l}>{l}</Text>)}
+        {Svg && rows.length > 0 ? <Svg key="models" height={modelsHeight(rows.length)} source={modelChart(rows)} alt={lines.join('; ')} isInteractive /> : lines.map(l => <Text key={l}>{l}</Text>)}
       </Box>
     )
   })

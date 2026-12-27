@@ -1,22 +1,25 @@
 diff --git a/hooks/charts.tsx b/hooks/charts.tsx
 new file mode 100644
-index 0000000..2eff1aa
+index 0000000..f847d3f
 --- /dev/null
 +++ b/hooks/charts.tsx
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,128 @@
 +import { atom, read, update } from 'claude-code'
 +import type { EngineInterface, On, SessionUsage, TurnUsage } from 'claude-code'
 +
 +import type { Charts } from '../types'
++import { EMPTY } from './empty'
 +
 +const PANE = 'jstack-charts'
 +const TURNS = 40
 +const NONE: Charts = { turns: [], context: null, models: {} }
 +const charts = atom({ plugin: 'jstack', key: 'charts' } as const, NONE, { shape: 'charts-1' })
++const meter = atom({ plugin: 'jstack', key: 'meter' } as const, EMPTY)
 +
 +export const short = (n: number) => (n < 1000 ? `${n}` : n < 1e6 ? `${(n / 1e3).toFixed(1)}k` : `${(n / 1e6).toFixed(1)}M`)
-+const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
-+// A control character makes the engine refuse the whole panel
++// A control character makes the engine refuse the whole band, and a line break splits the row
++export const clean = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim()
++export const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 +const nameOf = (model: string) => model.replace(/\p{Cc}+/gu, ' ').replace(/^.*?claude-/, '')
 +
 +// The turn's own figures. usage is null for a subagent's turn, whose context is not the main one
@@ -54,6 +57,9 @@ index 0000000..2eff1aa
 +}
 +
 +const W = 560
++// Given to the Svg too: without one Desktop drew these about 150 px high, whatever the types say of the markup's own height
++const CONTEXT_H = 212
++const modelsHeight = (rows: number) => 48 + rows * 28
 +// The drawing has its own surface, so its inks stay readable when the app's theme and the system's differ
 +const svg = (h: number, body: string) =>
 +  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${h}" width="${W}" height="${h}" font-family="system-ui, sans-serif" font-size="12"><style>
@@ -61,7 +67,7 @@ index 0000000..2eff1aa
 +@media (prefers-color-scheme: dark){.s{fill:#191919}.t{fill:#efefef}.m{fill:#9c9c9c}.b{fill:#338ced}.g{stroke:#303030}.a{stroke:#474747}.r{stroke:#9c9c9c}.o{stroke:#191919}.h:hover{fill:#efefef1f}}
 +</style><rect class="s" width="${W}" height="${h}" rx="8"/>${body}</svg>`
 +
-+function contextChart(turns: number[]): string {
++function contextChart(turns: number[], newest: string): string {
 +  const top = 24, base = 184, left = 44, right = W - 16
 +  const y = (p: number) => base - ((base - top) * Math.min(100, p)) / 100
 +  const slot = (right - left) / Math.max(turns.length, 12)
@@ -76,10 +82,10 @@ index 0000000..2eff1aa
 +  const label = turns.length < 6 ? `x="${right}" text-anchor="end"` : `x="${left + 4}"`
 +  const limit = `<line class="r" x1="${left}" x2="${right}" y1="${y(85)}" y2="${y(85)}" stroke-width="1.5" stroke-dasharray="6 4"/><text class="m o" ${label} y="${y(85) - 5}">nearly full, 85%</text>`
 +  const now = `<text class="t o" x="${left + slot * (last + 0.5)}" y="${y(turns[last]!) - 6}" text-anchor="middle" font-weight="600">${turns[last]}%</text>`
-+  const hits = turns.map((p, i) => `<rect class="h" x="${left + slot * i}" y="${top}" width="${slot}" height="${base - top}"><title>${i === last ? 'Latest turn' : last - i === 1 ? '1 turn ago' : `${last - i} turns ago`}: ${p}%</title></rect>`)
++  const hits = turns.map((p, i) => `<rect class="h" x="${left + slot * i}" y="${top}" width="${slot}" height="${base - top}"><title>${i === last ? newest : last - i === 1 ? '1 turn ago' : `${last - i} turns ago`}: ${p}%</title></rect>`)
 +  // Under the last bar, which is far from the right edge early in a session; `older` needs room beside it
-+  const ends = `${turns.length < 4 ? '' : `<text class="m" x="${left}" y="203">older</text>`}<text class="m" x="${Math.max(left + 60, left + slot * turns.length)}" y="203" text-anchor="end">latest turn</text>`
-+  return svg(212, [...grid, ...bars, limit, now, ...hits, ends].join(''))
++  const ends = `${turns.length < 4 ? '' : `<text class="m" x="${left}" y="203">older</text>`}<text class="m" x="${Math.max(left + 60, left + slot * turns.length)}" y="203" text-anchor="end">${newest.toLowerCase()}</text>`
++  return svg(CONTEXT_H, [...grid, ...bars, limit, now, ...hits, ends].join(''))
 +}
 +type Row = [name: string, fresh: number, output: number, cached: number]
 +const HEADS = ['New input', 'Output', 'Cached input']
@@ -95,47 +101,47 @@ index 0000000..2eff1aa
 +    }).join('')}`
 +  })
 +  const names = rows.map((r, i) => `<text class="t" x="16" y="${49 + i * 28}">${esc(r[0].replace(/-\d{8}$/, '').slice(0, 16))}</text>`)
-+  return svg(48 + rows.length * 28, [...cells, ...names].join(''))
++  return svg(modelsHeight(rows.length), [...cells, ...names].join(''))
 +}
 +
 +export function registerCharts(on: On): void {
 +  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-+    const { turns, context, models } = await read($, charts)
++    const { turns: finished, context, models } = await read($, charts)
++    // Until a turn has ended with a reading, the band's own stands in
++    const early = finished.length === 0 ? (await read($, meter)).contextPercent : null
++    const turns = early === null ? finished : [early]
 +    const { Box, Text } = $.ui.resolve(e)
 +    // The terminal has no Svg, so it gets the same figures as text
 +    const Svg = e.surface === 'desktop' ? $.ui.resolve(e).Svg : null
 +    const rows = Object.entries(models)
 +      .map(([model, t]): Row => [nameOf(model), t.fresh, t.output, t.cached])
 +      .sort((a, b) => b[1] + b[2] + b[3] - a[1] - a[2] - a[3])
-+    if (turns.length === 0 && rows.length === 0) return <Text dimColor>The charts start when a turn ends.</Text>
-+    const now = turns.length === 0 ? 'No reading yet' : `${turns.at(-1)}% full at the last turn${context ? `: ${short(context.tokens)} of ${short(context.window)} tokens` : ''}`
++    if (turns.length === 0 && rows.length === 0) return <Text dimColor>The charts start with the first reply.</Text>
++    const now = early !== null ? `${early}% full` : turns.length === 0 ? 'No reading yet' : `${turns.at(-1)}% full at the last turn${context ? `: ${short(context.tokens)} of ${short(context.window)} tokens` : ''}`
 +    const lines = rows.map(([name, fresh, output, cached]) => `${name}: ${short(fresh)} new, ${short(output)} out, ${short(cached)} cached`)
 +    return (
 +      <Box flexDirection="column">
-+        <Text weight="semibold">Context at the end of each turn</Text>
++        <Text weight="semibold">{early === null ? 'Context at the end of each turn' : 'Context so far'}</Text>
 +        <Text dimColor>{now}</Text>
-+        {turns.length === 0 ? null : Svg ? <Svg key="context" source={contextChart(turns)} alt={`Context per turn, oldest first: ${turns.map(p => `${p}%`).join(', ')}`} isInteractive /> : <Text>{turns.map(p => `${p}%`).join(' ')}</Text>}
++        {turns.length === 0 ? null : Svg ? <Svg key="context" height={CONTEXT_H} source={contextChart(turns, early === null ? 'Latest turn' : 'So far')} alt={`Context per turn, oldest first: ${turns.map(p => `${p}%`).join(', ')}`} isInteractive /> : <Text>{turns.map(p => `${p}%`).join(' ')}</Text>}
 +        {rows.length > 0 ? <Text> </Text> : null}
 +        {rows.length > 0 ? <Text weight="semibold">Tokens by model, subagents included</Text> : null}
 +        {Svg && rows.length > 0 ? <Text dimColor>Each column has its own scale</Text> : null}
-+        {Svg && rows.length > 0 ? <Svg key="models" source={modelChart(rows)} alt={lines.join('; ')} isInteractive /> : lines.map(l => <Text key={l}>{l}</Text>)}
++        {Svg && rows.length > 0 ? <Svg key="models" height={modelsHeight(rows.length)} source={modelChart(rows)} alt={lines.join('; ')} isInteractive /> : lines.map(l => <Text key={l}>{l}</Text>)}
 +      </Box>
 +    )
 +  })
 +}
-diff --git a/hooks/meter.tsx b/hooks/meter.tsx
+diff --git a/hooks/empty.ts b/hooks/empty.ts
 new file mode 100644
-index 0000000..285454b
+index 0000000..f3c0044
 --- /dev/null
-+++ b/hooks/meter.tsx
-@@ -0,0 +1,400 @@
-+import { atom, read, update } from 'claude-code'
-+import type { EngineInterface, On, SessionPromptCache, SessionUsage } from 'claude-code'
++++ b/hooks/empty.ts
+@@ -0,0 +1,23 @@
++import type { Meter } from '../types'
 +
-+import type { Cache, Limit, Meter } from '../types'
-+import { countTurn, registerCharts, short, toggleCharts } from './charts'
-+
-+const EMPTY: Meter = {
++// The meter before its first reading, for each file that reads it: the engine wants an atom declared where it is read
++export const EMPTY: Meter = {
 +  startedAt: null,
 +  costUsd: null,
 +  tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -153,16 +159,31 @@ index 0000000..285454b
 +  memoryConfig: null,
 +  details: false,
 +  agentsOpen: false,
++  menu: null,
 +}
+diff --git a/hooks/meter.tsx b/hooks/meter.tsx
+new file mode 100644
+index 0000000..2920e94
+--- /dev/null
++++ b/hooks/meter.tsx
+@@ -0,0 +1,480 @@
++import { atom, read, update } from 'claude-code'
++import type { EngineInterface, On, SessionPromptCache, SessionUsage, TurnUsage } from 'claude-code'
++
++import type { Cache, Limit, Meter, Tokens } from '../types'
++import { clean, countTurn, registerCharts, short, toggleCharts } from './charts'
++import { EMPTY } from './empty'
++import { agentPill, agentsPill, contextTone, controlPill, morePills, type Pill, pills, quotaLabel, quotaTone, WINDOWS } from './pills'
++import { withTip } from './tip'
++
 +const meter = atom({ plugin: 'jstack', key: 'meter' } as const, EMPTY)
 +const LEVELS = ['off', 'lite', 'full', 'ultra']
 +const PONYTAIL = 'ponytail:ponytail'
 +const COMMANDS = [
-+  { value: 'simplify', label: 'Simplify', command: 'simplify' },
-+  { value: 'review', label: 'Review', command: 'code-review' },
-+  { value: 'remember', label: 'Remember', command: 'remember:remember' },
++  { value: 'simplify', label: 'Simplify', command: 'simplify', tip: 'Have Claude simplify the code that changed.' },
++  { value: 'review', label: 'Review', command: 'code-review', tip: 'Have Claude review the current change for bugs.' },
++  { value: 'remember', label: 'Remember', command: 'remember:remember', tip: 'Save a handoff note for the next session.' },
 +]
-+const QUOTA: Record<string, string> = { five_hour: '5h quota', seven_day: '7d quota' }
 +
 +function elapsed(ms: number): string {
 +  const s = Math.round(ms / 1000)
@@ -171,12 +192,20 @@ index 0000000..285454b
 +  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
 +}
 +// Only the five-hour window always resets within a day, so any other one needs its date
-+function resetText(l: Limit): string | undefined {
++function resetAt(l: Limit): string | undefined {
 +  const d = new Date(l.resetsAt ?? NaN)
 +  if (Number.isNaN(d.getTime())) return undefined
 +  const h = d.getHours()
 +  const time = `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
-+  return l.kind === 'five_hour' ? `resets ${time}` : `resets ${d.toDateString().slice(0, 10)}, ${time}`
++  return l.kind === 'five_hour' ? time : `${d.toDateString().slice(0, 10)}, ${time}`
++}
++// Whole hours from a day up, as the pill shows them, so a weekly window does not redraw an idle band every minute
++function toLimit(l: SessionUsage['rateLimits'][number], { now, hasPills }: Reading): Limit {
++  const window = WINDOWS[l.kind]?.minutes ?? 0
++  const m = Math.ceil((Date.parse(l.resetsAt ?? '') - now) / 60_000)
++  // Only the pills count down. The spare minute is for a clock behind the server's
++  if (!hasPills || !(m > 0 && m <= window + 1)) return { ...l, minutesLeft: null }
++  return { ...l, minutesLeft: m < 1440 ? Math.min(m, window) : Math.floor(m / 60) * 60 }
 +}
 +function toCache(c: SessionPromptCache | undefined, now: number): Cache | null {
 +  // An expired cache still has its expiresAt; without one nothing was cached, as with caching turned off
@@ -188,7 +217,9 @@ index 0000000..285454b
 +  if (c.minutesLeft > 0) return `cache ${c.minutesLeft}m`
 +  return c.recacheTokens === null ? 'cache cold' : `cache cold · ${short(c.recacheTokens)} to re-cache`
 +}
-+function withUsage(prev: Meter, usage: SessionUsage, now: number): Meter {
++type Reading = { usage: SessionUsage; now: number; hasPills: boolean }
++function withUsage(prev: Meter, r: Reading): Meter {
++  const { usage, now } = r
 +  // Only a change from a known value restarts: the first reading must not drop agents spawned before it
 +  const restarted = prev.startedAt !== null && usage.startedAt !== prev.startedAt
 +  const m = restarted ? { ...prev, tokens: EMPTY.tokens, turns: 0, busyMs: 0, running: {}, done: 0 } : prev
@@ -198,14 +229,15 @@ index 0000000..285454b
 +    costUsd: usage.cost?.usd ?? m.costUsd,
 +    // Absent from a compaction to the next reply: the old fill would be wrong by then
 +    contextPercent: usage.context.percent ?? null,
-+    limits: usage.rateLimits,
++    // The engine keeps the last response's windows, so an idle session still holds one that has reset since
++    limits: usage.rateLimits.filter(l => !(Date.parse(l.resetsAt ?? '') <= now)).map(l => toLimit(l, r)),
 +    cache: toCache(usage.promptCache, now),
 +  }
 +}
-+async function readUsage($: EngineInterface): Promise<{ usage: SessionUsage; now: number } | null> {
++async function readUsage($: EngineInterface): Promise<Reading | null> {
 +  try {
-+    const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
-+    return { usage, now }
++    const [usage, now, surfaces] = await Promise.all([$.session.usage(), $.clock.now(), $.session.surfaces()])
++    return { usage, now, hasPills: surfaces.includes('desktop') }
 +  } catch {
 +    return null
 +  }
@@ -214,19 +246,18 @@ index 0000000..285454b
 +  const m = await read($, meter)
 +  const r = await readUsage($)
 +  if (!r) return
-+  const apply = (prev: Meter) => withUsage(prev, r.usage, r.now)
++  const apply = (prev: Meter) => withUsage(prev, r)
 +  // A write redraws the band, and a draw may probe Hindsight, so only a changed figure is written
 +  if (JSON.stringify(apply(m)) === JSON.stringify(m)) return
 +  // A /clear during the read has reset startedAt, and this reading is of the session before it
 +  await update($, meter, prev => (prev.startedAt === m.startedAt ? apply(prev) : prev))
 +}
-+// A timer, because session.measure waits for the turn to end. The reading is the engine's own and sends no request
++// A timer, because the countdowns move in an idle session too, where no event fires. The reading is the engine's own and sends no request
 +export function watchUsage($: EngineInterface): void {
 +  $.clock.every(10_000, () => void refresh($).catch(() => undefined))
 +}
 +// `claude-opus-5-5`, `us.anthropic.claude-opus-5-5-v1` and the alias `opus` all read as `opus`
 +const family = (model: string) => model.replace(/^.*?claude-/, '').split('-')[0]!
-+const contextColor = (percent: number) => (percent >= 85 ? 'error' : percent >= 60 ? 'warning' : 'success')
 +async function toggle($: EngineInterface, key: 'details' | 'agentsOpen'): Promise<void> {
 +  const m = await update($, meter, prev => ({ ...prev, [key]: !prev[key] }))
 +  await $.store.set(key, m[key])
@@ -308,6 +339,13 @@ index 0000000..285454b
 +  // The hooks drop a trailing slash too; kept, it would ask for //health
 +  const base = isRemote(c) ? String(c.apiUrl ?? '').replace(/\/$/, '') : `http://127.0.0.1:${c.apiPort ?? DEFAULT_PORT}`
 +  return base && (await serverUp($, signal, `${base}/health`)) ? 'on' : 'down'
++}
++function memoryTip(state: MemoryState, c: MemoryConfig | null): string {
++  if (state === 'n/a') return 'Hindsight memory: its config file could not be read.'
++  if (state === 'off') return 'Hindsight memory is switched off: `disabled` is set in its config file.'
++  const where = c && isRemote(c) ? 'your own server' : 'this machine'
++  const now = state === 'on' ? `Hindsight memory is running on ${where}.` : `Hindsight memory on ${where} does not answer.`
++  return where === 'this machine' ? `${now} Press to ${state === 'on' ? '' : 'start it and '}open its dashboard.` : now
 +}
 +const MEMORY_TONE: Partial<Record<MemoryState, 'success' | 'warning'>> = { on: 'success', down: 'warning' }
 +// The embed's own readiness test, a 200 from /api/health, so another process on the port is not taken for the dashboard.
@@ -409,29 +447,56 @@ index 0000000..285454b
 +  if (!reset) await refresh($).catch(() => undefined)
 +}
 +
++const plus = (t: Tokens, u: TurnUsage): Tokens => ({
++  input: t.input + u.input_tokens,
++  output: t.output + u.output_tokens,
++  cacheRead: t.cacheRead + u.cache_read_input_tokens,
++  cacheWrite: t.cacheWrite + u.cache_creation_input_tokens,
++})
++// As in refresh: a /clear during a read, so what was read or counted is of the session before it
++const isOver = (startedAt: number | null, now: Meter) => startedAt !== null && now.startedAt !== startedAt
++// Per request, so the figures move during a turn. The usage is read with it: a restarted count is cleared before the request is added
++async function countTokens($: EngineInterface, u: TurnUsage): Promise<void> {
++  const { startedAt } = await read($, meter)
++  const r = await readUsage($)
++  await update($, meter, prev => {
++    if (isOver(startedAt, prev)) return prev
++    const m = r ? withUsage(prev, r) : prev
++    return { ...m, tokens: plus(m.tokens, u) }
++  })
++}
++const countedTurns = new Set<string>()
++
 +export function registerMeter(on: On): void {
 +  registerCharts(on)
++  on('turn.step', async function* ($, e, next) {
++    const r = yield* next(e)
++    if (r.usage) {
++      // Marked only once it is counted: the turn's end makes up for one that was not
++      await countTokens($, r.usage).then(() => countedTurns.add(e.turnId)).catch(() => undefined)
++    }
++    return r
++  })
++
 +  on('turn.complete', async ($, e, next) => {
++    const { startedAt } = await read($, meter)
 +    const r = e.agentId === undefined ? await readUsage($) : null
++    const turn = { isOver: false }
++    // The engine hides the requests of a command that this mod's own menu ran as a fork, so its end brings them all
++    const missed = countedTurns.delete(e.turnId) ? undefined : e.usage
 +    await update($, meter, prev => {
-+      const m = r ? withUsage(prev, r.usage, r.now) : prev
-+      const u = e.usage
-+      const tokens = u
-+        ? {
-+            input: m.tokens.input + u.input_tokens,
-+            output: m.tokens.output + u.output_tokens,
-+            cacheRead: m.tokens.cacheRead + u.cache_read_input_tokens,
-+            cacheWrite: m.tokens.cacheWrite + u.cache_creation_input_tokens,
-+          }
-+        : m.tokens
++      turn.isOver = isOver(startedAt, prev)
++      if (turn.isOver) return prev
++      const now = r ? withUsage(prev, r) : prev
++      const m = missed ? { ...now, tokens: plus(now.tokens, missed) } : now
 +      if (e.agentId !== undefined) {
-+        if (!(e.agentId in m.running)) return { ...m, tokens }
++        if (!(e.agentId in m.running)) return m
 +        const { [e.agentId]: _, ...running } = m.running
-+        return { ...m, tokens, running, done: m.done + 1 }
++        return { ...m, running, done: m.done + 1 }
 +      }
-+      return { ...m, tokens, turns: m.turns + 1, busyMs: m.busyMs + e.durationMs }
++      return { ...m, turns: m.turns + 1, busyMs: m.busyMs + e.durationMs }
 +    })
-+    await countTurn($, e.usage, r?.usage ?? null)
++    if (!turn.isOver) await countTurn($, e.usage, r?.usage ?? null)
 +    return next(e)
 +  }).catch(($, e, next) => next(e))
 +
@@ -439,7 +504,7 @@ index 0000000..285454b
 +    const r = await next(e)
 +    const { agentId } = r
 +    // A resumed agent was already counted done once; it is not a new run
-+    if (agentId !== undefined && e.resume === undefined) await update($, meter, m => ({ ...m, running: { ...m.running, [agentId]: { model: r.model, type: e.subagentType } } }))
++    if (agentId !== undefined && e.resume === undefined) await update($, meter, m => ({ ...m, running: { ...m.running, [agentId]: { model: r.model, type: clean(e.subagentType) } } }))
 +    return r
 +  }).catch(($, e, next) => next(e))
 +
@@ -450,26 +515,80 @@ index 0000000..285454b
 +    const [active, hindsight, below] = await Promise.all([ponytail && m.levelPath ? readLevel($, m.levelPath) : null, m.memoryConfig ? readMemory($, m.memoryConfig) : null, next(e)])
 +    const memory = m.memoryConfig ? await memoryState($, next.signal, hindsight) : null
 +    const { Box, Text, Button, Select } = $.ui.resolve(e)
++    // Only Desktop is known to draw the pills well, so every other surface keeps the figures as text
++    const Svg = e.surface === 'desktop' ? $.ui.resolve(e).Svg : null
++    const { boardPath, memoryConfig } = m
++    const actions = [
++      ...COMMANDS.filter(c => m.commands.includes(c.command)).map(c => ({ value: c.value, label: c.label, tip: c.tip, run: () => $.command.run({ command: c.command }) })),
++      ...(boardPath ? [{ value: 'board', label: 'Board', tip: "Open Ponytail's task board.", run: () => openBoard($, boardPath) }] : []),
++      ...(m.hasCheck ? [{ value: 'check', label: 'Check', tip: 'Run `pnpm check` in this folder.', run: () => check($) }] : []),
++    ]
++    const running = Object.entries(m.running)
++    const hasMore = m.details && (m.turns > 0 || Boolean(m.costUsd))
++    if (Svg) {
++      const resets = m.limits.flatMap(l => {
++        const at = resetAt(l)
++        return at ? [{ kind: l.kind, label: quotaLabel(l.kind), at }] : []
++      })
++      const figures = [...pills(m), ...(running.length + m.done > 0 ? [agentsPill(running.length, m.done)] : []), ...(hasMore ? morePills(m, elapsed(m.busyMs), resets) : [])]
++      const agents = m.agentsOpen ? running.map(([id, a]) => agentPill(id, a.type, family(a.model))) : []
++      const ui = { Box, Text }
++      const row = (key: string, list: Pill[]) => (
++        <Box key={key} flexDirection="row" flexWrap="wrap" gap="xs">
++          {list.map(p => withTip(ui, p.key, <Svg key={p.key} source={p.source} alt={p.alt} />, p.tip))}
++        </Box>
++      )
++      // `plain` takes Desktop's grey chip away and leaves its highlight and focus ring
++      const control = (key: string, label: string, source: string, tip: string, onPress: () => unknown) =>
++        withTip(ui, key, <Button key={key} plain label={label} onPress={() => onPress()}><Svg source={source} alt={label} /></Button>, tip)
++      const show = (menu: Meter['menu']) => update($, meter, prev => ({ ...prev, menu: prev.menu === menu ? null : menu }))
++      const pick = async (run: () => unknown) => {
++        await update($, meter, prev => ({ ...prev, menu: null }))
++        try {
++          await run()
++        } catch (err) {
++          $.ui.toast(`could not run the command: ${err instanceof Error ? err.message : String(err)}`)
++        }
++      }
++      const level = active ?? 'off'
++      return (
++        <Box flexDirection="column">
++          <Box key="band" flexDirection="column" gap="sm">
++            {row('pills', figures)}
++            {agents.length > 0 ? row('agents-row', agents) : null}
++            <Box key="controls" flexDirection="row" flexWrap="wrap" gap="xs">
++              {ponytail ? control('level', `Level: ${level}`, controlPill('Level', { value: level, isMenu: true, isOn: m.menu === 'level' }), 'Ponytail: how hard Claude aims for the smallest change. Press to choose.', () => show('level')) : null}
++              {actions.length > 0 ? control('actions', 'Actions', controlPill('Actions', { isMenu: true, isOn: m.menu === 'actions' }), `Press to choose a command to run: ${actions.map(a => a.label).join(', ')}.`, () => show('actions')) : null}
++              {memoryConfig && memory ? control('memory', `Memory: ${memory}`, controlPill('Memory', { value: memory, dot: MEMORY_TONE[memory] ?? 'idle' }), memoryTip(memory, hindsight), () => openMemory($, memoryConfig)) : null}
++              {control('details', m.details ? 'Less' : 'More', controlPill(m.details ? 'Less' : 'More', { isOn: m.details }), `${m.details ? 'Hide' : 'Show'} the weekly quota, the turns, the agent time and when each quota resets.`, () => toggle($, 'details'))}
++              {control('charts', 'Charts', controlPill('Charts'), 'Open or close a panel with the context per turn and the tokens per model.', () => toggleCharts($))}
++              {running.length > 0 ? control('agents', m.agentsOpen ? 'Hide agents' : 'Agents', controlPill('Agents', { isOn: m.agentsOpen }), `${m.agentsOpen ? 'Hide' : 'List'} the running subagents.`, () => toggle($, 'agentsOpen')) : null}
++            </Box>
++            {m.menu === 'level' && ponytail ? (
++              <Box key="level-menu" flexDirection="row" flexWrap="wrap" gap="xs">
++                {LEVELS.map(l => control(`level:${l}`, l, controlPill(l, { isOn: l === level }), l === 'off' ? 'Turn Ponytail off.' : `Set Ponytail to ${l}.`, () => pick(() => $.command.run({ command: PONYTAIL, args: l }))))}
++              </Box>
++            ) : null}
++            {m.menu === 'actions' && actions.length > 0 ? (
++              <Box key="actions-menu" flexDirection="row" flexWrap="wrap" gap="xs">
++                {actions.map(a => control(`action:${a.value}`, a.label, controlPill(a.label), a.tip, () => pick(a.run)))}
++              </Box>
++            ) : null}
++          </Box>
++          {below}
++        </Box>
++      )
++    }
 +    const tiles: { key: string; label: string; value: string; sub?: string; color?: 'error' | 'warning'; isDim?: boolean }[] = [
 +      { key: 'cost', label: 'cost', value: m.costUsd === null ? 'n/a' : `$${m.costUsd.toFixed(2)}`, isDim: m.costUsd === null },
 +      { key: 'tokens', label: 'tokens', value: `${short(m.tokens.input + m.tokens.cacheWrite)} in · ${short(m.tokens.output)} out`, sub: `${short(m.tokens.cacheRead)} cached` },
 +      { key: 'turns', label: 'turns', value: `${m.turns}` },
 +      { key: 'time', label: 'agent time', value: elapsed(m.busyMs) },
-+      ...m.limits.map(l => ({
-+        key: `limit-${l.kind}`,
-+        label: QUOTA[l.kind] ?? l.kind,
-+        value: `${l.percentUsed}%`,
-+        sub: resetText(l),
-+        color: l.percentUsed >= 95 ? ('error' as const) : l.percentUsed >= 80 ? ('warning' as const) : undefined,
-+      })),
++      ...m.limits.map(l => {
++        const tone = quotaTone(l.percentUsed), at = resetAt(l)
++        return { key: `limit-${l.kind}`, label: `${quotaLabel(l.kind)} quota`, value: `${l.percentUsed}%`, sub: at && `resets ${at}`, color: tone === 'success' ? undefined : tone }
++      }),
 +    ]
-+    const { boardPath, memoryConfig } = m
-+    const actions = [
-+      ...COMMANDS.filter(c => m.commands.includes(c.command)).map(c => ({ value: c.value, label: c.label, run: () => $.command.run({ command: c.command }) })),
-+      ...(boardPath ? [{ value: 'board', label: 'Board', run: () => openBoard($, boardPath) }] : []),
-+      ...(m.hasCheck ? [{ value: 'check', label: 'Check', run: () => check($) }] : []),
-+    ]
-+    const running = Object.entries(m.running)
 +    return (
 +      // The engine's own tree (`below`) refuses to sit under a Box with `width`, so the root has none
 +      <Box flexDirection="column">
@@ -477,7 +596,7 @@ index 0000000..285454b
 +          {m.contextPercent === null ? (
 +            <Text key="context" dimColor>context n/a</Text>
 +          ) : (
-+            <Text key="context" tabular color={contextColor(m.contextPercent)}>{`context ${Math.round(m.contextPercent)}%`}</Text>
++            <Text key="context" tabular color={contextTone(m.contextPercent)}>{`context ${Math.round(m.contextPercent)}%`}</Text>
 +          )}
 +          {m.cache ? (
 +            <Text key="cache" tabular color={m.cache.isLow ? 'warning' : undefined} dimColor={!m.cache.isLow}>{cacheText(m.cache)}</Text>
@@ -487,7 +606,7 @@ index 0000000..285454b
 +          ) : null}
 +          {actions.length > 0 ? (
 +            // value stays '' so the control reads as a menu; picking '…' does nothing
-+            <Select key="actions" label="Actions" options={[{ value: '', label: '…' }, ...actions]} value="" onSelect={v => actions.find(a => a.value === v)?.run()} />
++            <Select key="actions" label="Actions" options={[{ value: '', label: '…' }, ...actions.map(a => ({ value: a.value, label: a.label }))]} value="" onSelect={v => actions.find(a => a.value === v)?.run()} />
 +          ) : null}
 +          {memoryConfig && memory ? (
 +            <Button key="memory" plain onPress={() => openMemory($, memoryConfig)}>
@@ -497,8 +616,7 @@ index 0000000..285454b
 +          <Button key="details" plain label={m.details ? 'Less' : 'More'} onPress={() => toggle($, 'details')} />
 +          <Button key="charts" plain label="Charts" onPress={() => toggleCharts($)} />
 +        </Box>
-+        {m.details && (m.turns > 0 || m.costUsd) ? (
-+          // No width: Desktop shrinks every cell of a sized row to an ellipsis, so the row wraps instead
++        {hasMore ? (
 +          <Box key="metrics" flexDirection="row" flexWrap="wrap" columnGap={3} rowGap={1}>
 +            {tiles.map(t => (
 +              <Box key={`tile-${t.key}`} flexDirection="column">
@@ -529,19 +647,179 @@ index 0000000..285454b
 +    )
 +  }).catch(($, e, next) => next(e))
 +}
+diff --git a/hooks/pills.ts b/hooks/pills.ts
+new file mode 100644
+index 0000000..267c2f9
+--- /dev/null
++++ b/hooks/pills.ts
+@@ -0,0 +1,151 @@
++import type { Board, Meter } from '../types'
++import { esc, short } from './charts'
++
++// Drawn as SVG, since a Box's fill has square corners and no icon. One drawing per pill, so the row wraps between them
++export type Pill = { key: string; source: string; alt: string; tip: string }
++type Tone = 'success' | 'warning' | 'error'
++type Part = { icon: string } | { dim: string } | { bold: string; isLow?: boolean } | { bar: number; tone: Tone; mark?: number } | { rule: true }
++
++export const contextTone = (percent: number): Tone => (percent >= 85 ? 'error' : percent >= 60 ? 'warning' : 'success')
++export const quotaTone = (percent: number): Tone => (percent >= 95 ? 'error' : percent >= 80 ? 'warning' : 'success')
++// The quota windows of a known length. Any other, such as a gateway's spend_limit, gets no mark and no time left
++export const WINDOWS: Record<string, { label: string; minutes: number }> = { five_hour: { label: '5h', minutes: 300 }, seven_day: { label: '7d', minutes: 10_080 } }
++
++// light fill, dark fill, light icon, dark icon
++const TINT = {
++  teal: ['#d3e2dd', '#24403a', '#2f7d6b', '#74c7b2'],
++  violet: ['#dcd7ea', '#37304f', '#6a4fc0', '#b3a0f0'],
++  rose: ['#e8d6d0', '#4a302a', '#b4503a', '#ee9a85'],
++  green: ['#d5e1d2', '#2b4129', '#48853f', '#8fcf85'],
++  blue: ['#d3d8ed', '#2a3557', '#4059b8', '#93a9f2'],
++  sand: ['#e4ddc9', '#453b22', '#94731c', '#dcb95c'],
++  slate: ['#dadde1', '#383c42', '#57606a', '#aeb6bf'],
++} as const
++const ICON = {
++  clock: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.4"/>',
++  turn: '<path d="M13 8a5 5 0 1 1-1.600-3.700M13.200 2.200v3h-3"/>',
++  agent: '<circle cx="8" cy="5.200" r="2.700"/><path d="M2.800 13.500q.6-3.800 5.200-3.800t5.200 3.800"/>',
++  gauge: '<path d="M2.5 11.5a6 6 0 1 1 11 0M8 9.5l2.6-3.2"/>',
++  bolt: '<path d="M8.8 2 3.8 9h3.7l-.6 5 5.3-7.2H8.3z"/>',
++  week: '<rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.8h11M5.5 2v2.6M10.5 2v2.6"/>',
++  up: '<path d="M8 10V2.5M5 5.2l3-2.9 3 2.9M2.5 10v2.2q0 1.3 1.3 1.3h8.4q1.3 0 1.3-1.3V10"/>',
++  down: '<path d="M8 2.5V10M5 7.3l3 2.9 3-2.9M2.5 10v2.2q0 1.3 1.3 1.3h8.4q1.3 0 1.3-1.3V10"/>',
++  layers: '<path d="m8 2.2 5.8 3L8 8.2l-5.8-3zM2.2 8 8 11l5.8-3M2.2 10.8l5.8 3 5.8-3"/>',
++  coin: '<circle cx="8" cy="8" r="5.8"/><path d="M10 6.2q-.4-1-2-1-1.900 0-1.900 1.300T8 7.900t2 1.400q0 1.400-2 1.400-1.700 0-2.100-1M8 4.200v7.600"/>',
++}
++const H = 26, CH = 7.2, BAR = 44
++const widthOf = (p: Part) => ('icon' in p ? 14 : 'bar' in p ? BAR : 'rule' in p ? 1 : ('dim' in p ? p.dim : p.bold).length * CH)
++
++function pill(key: string, alt: string, tint: keyof typeof TINT, parts: Part[], tip: string): Pill {
++  const [fill, darkFill, ink, darkInk] = TINT[tint]
++  let x = 9
++  const body = parts.map(p => {
++    const at = x
++    x += widthOf(p) + 6
++    if ('icon' in p) return `<g class="i" transform="translate(${at} 6) scale(.875)">${p.icon}</g>`
++    if ('rule' in p) return `<rect class="r" x="${at}" y="7" width="1" height="12"/>`
++    if ('bar' in p) {
++      const used = (BAR * Math.min(100, Math.max(0, p.bar))) / 100
++      const mark = p.mark === undefined ? '' : `<rect class="k" x="${(at + (BAR - 2) * p.mark).toFixed(1)}" y="7" width="2" height="12" rx="1"/>`
++      return `<rect class="r" x="${at}" y="10" width="${BAR}" height="6" rx="3"/><rect class="${p.tone}" x="${at}" y="10" width="${used.toFixed(1)}" height="6" rx="${Math.min(3, used / 2).toFixed(1)}"/>${mark}`
++    }
++    const [text, look] = 'dim' in p ? [p.dim, 'd'] : [p.bold, p.isLow ? 'b w' : 'b']
++    // textLength pins the width, so a fallback font cannot run out of the pill
++    return `<text class="${look}" x="${at}" y="17" textLength="${(text.length * CH).toFixed(1)}">${esc(text)}</text>`
++  })
++  const w = Math.ceil(x + 3)
++  return {
++    key,
++    alt,
++    tip,
++    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${H}" width="${w}" height="${H}" font-family="ui-monospace, Menlo, monospace" font-size="12"><style>
++.f{fill:${fill}}.i{fill:none;stroke:${ink};stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.d{fill:#4f5754}.b{fill:#171a19;font-weight:700}.w{fill:#8a4b00}.r{fill:#0000002b}.k{fill:#2b302e}.success{fill:#5b9a4c}.warning{fill:#c98a12}.error{fill:#cf4436}
++@media (prefers-color-scheme: dark){.f{fill:${darkFill}}.i{stroke:${darkInk}}.d{fill:#b9c0bd}.b{fill:#f4f6f5}.w{fill:#ffc35c}.r{fill:#ffffff30}.k{fill:#f0f2f1}.success{fill:#7cc46a}.warning{fill:#e8b04a}.error{fill:#f0796c}}
++</style><rect class="f" width="${w}" height="${H}" rx="13"/>${body.join('')}</svg>`,
++  }
++}
++// A control: outlined, where a figure is filled. `isOn` fills it, for what is open or chosen. No fill otherwise, so that
++// Desktop's own highlight under the pointer shows through
++export function controlPill(text: string, { isOn = false, value = '', dot, isMenu = false }: { isOn?: boolean; value?: string; dot?: Tone | 'idle'; isMenu?: boolean } = {}): string {
++  let x = 11
++  const at = (width: number) => { const from = x; x += width + 7; return from }
++  const body = [
++    dot ? `<circle class="${dot}" cx="${at(6) + 3}" cy="13" r="3.5"/>` : '',
++    `<text class="t" x="${at(text.length * CH)}" y="17" textLength="${(text.length * CH).toFixed(1)}">${esc(text)}</text>`,
++    value ? `<text class="v" x="${at(value.length * CH)}" y="17" textLength="${(value.length * CH).toFixed(1)}">${esc(value)}</text>` : '',
++    isMenu ? `<path class="c" d="M${at(7)} ${isOn ? 14.5 : 11.5}l3.500 ${isOn ? -3.5 : 3.5} 3.500 ${isOn ? 3.5 : -3.5}"/>` : '',
++  ]
++  const w = Math.ceil(x + 4)
++  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${H}" width="${w}" height="${H}" font-family="ui-monospace, Menlo, monospace" font-size="12"><style>
++.o{fill:${isOn ? '#00000017' : 'none'};stroke:#00000040}.t{fill:#262b29}.v{fill:#171a19;font-weight:700}.c{fill:none;stroke:#4f5754;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.success{fill:#3f8a34}.warning{fill:#c98a12}.error{fill:#cf4436}.idle{fill:#8a918e}
++@media (prefers-color-scheme: dark){.o{fill:${isOn ? '#ffffff26' : 'none'};stroke:#ffffff45}.t{fill:#dfe3e1}.v{fill:#f4f6f5}.c{stroke:#b9c0bd}.success{fill:#7cc46a}.warning{fill:#e8b04a}.error{fill:#f0796c}.idle{fill:#8a918e}}
++</style><rect class="o" x=".5" y=".5" width="${w - 1}" height="${H - 1}" rx="12.5"/>${body.join('')}</svg>`
++}
++// The engine's own word goes into markup, so only letters and digits of it do
++export const quotaLabel = (kind: string): string => WINDOWS[kind]?.label ?? kind.replace(/_limit$/, '').replace(/[^a-z0-9]+/gi, ' ').trim()
++function left(minutes: number): string {
++  const h = Math.floor(minutes / 60)
++  return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${minutes % 60}m` : `${minutes}m`
++}
++
++// What More adds: the figures the row leaves out
++export function morePills(m: Meter, busy: string, resets: { kind: string; label: string; at: string }[]): Pill[] {
++  const unit = m.turns === 1 ? 'turn' : 'turns'
++  return [
++    pill('turns', `${m.turns} ${unit}`, 'slate', [{ icon: ICON.turn }, { bold: `${m.turns}` }, { dim: unit }], 'Turns finished since the session started or was resumed.'),
++    pill('time', `Agent time ${busy}`, 'slate', [{ icon: ICON.clock }, { bold: busy }], 'How long Claude worked in the turns finished since the session started or was resumed.'),
++    ...resets.map(({ kind, label, at }) => pill(`reset-${kind}`, `${label} resets ${at}`, 'violet', [{ icon: ICON.week }, { dim: `${label} resets` }, { bold: at }], `When your ${label} quota starts again.`)),
++  ]
++}
++export const agentsPill = (running: number, done: number): Pill =>
++  pill('agents-count', `Agents: ${running} running, ${done} done`, 'slate', [{ icon: ICON.agent }, { bold: `${running}` }, { dim: 'running' }, { bold: `${done}` }, { dim: 'done' }], 'Subagents: running now, and finished.')
++export const agentPill = (id: string, type: string, model: string): Pill => pill(`agent-${id}`, `${type} on ${model}`, 'slate', [{ icon: ICON.agent }, { dim: type }, { bold: model }], 'A running subagent: its type and its model.')
++export function stepPill(b: Board): Pill {
++  const total = b.steps.length, at = Math.min(b.current + 1, total)
++  const closed = b.steps.filter(s => s.state !== 'todo').length
++  const name = Array.from(b.playbook)
++  return pill('step', `${b.playbook}: step ${at} of ${total}`, 'teal', [{ dim: name.length > 24 ? `${name.slice(0, 23).join('')}…` : b.playbook }, { bar: (100 * closed) / total, tone: 'success' }, { bold: `${at}/${total}` }], `The j-mode playbook Claude is following: ${b.playbook}. ${closed} of ${total} steps are done or skipped.`)
++}
++
++// The weekly quota moves slowly, so it shows only with More
++export function pills(m: Meter): Pill[] {
++  const out: Pill[] = []
++  if (m.contextPercent === null) out.push(pill('context', 'Context not known yet', 'blue', [{ dim: 'ctx n/a' }], 'How full the context window is. Known after the next reply.'))
++  else {
++    const p = Math.round(m.contextPercent)
++    out.push(pill('context', `Context ${p}% full`, 'blue', [{ dim: 'ctx' }, { bar: p, tone: contextTone(m.contextPercent) }, { bold: `${p}%` }], `Context window: ${p}% full. Amber from 60%, red from 85%.`))
++  }
++  if (m.cache) {
++    const { minutesLeft, isLow, recacheTokens } = m.cache
++    const again = recacheTokens === null ? '' : short(recacheTokens)
++    const parts: Part[] = [{ icon: ICON.bolt }, { bold: minutesLeft > 0 ? `${minutesLeft}m` : 'cold', isLow }]
++    if (again) parts.push({ dim: again })
++    const tip = minutesLeft > 0
++      ? `Prompt cache: ${minutesLeft}m until it expires. A message sent before then reuses it and costs less.`
++      : `The prompt cache has expired. The next message caches ${again ? `${again} tokens` : 'the conversation'} again.`
++    out.push(pill('cache', minutesLeft > 0 ? `Prompt cache warm for ${minutesLeft}m` : `Prompt cache cold${again ? `, ${again} tokens to re-cache` : ''}`, 'sand', parts, tip))
++  }
++  for (const l of m.limits) {
++    if (l.kind === 'seven_day' && !m.details) continue
++    const window = WINDOWS[l.kind]
++    const label = quotaLabel(l.kind)
++    const p = Math.round(l.percentUsed)
++    const isWeek = l.kind !== 'five_hour'
++    const reset = window && l.minutesLeft !== null ? left(l.minutesLeft) : null
++    // The mark is the part of the window that has passed: a fill beyond it spends the quota faster than it lasts
++    const mark = window && l.minutesLeft !== null ? 1 - l.minutesLeft / window.minutes : undefined
++    const parts: Part[] = [{ icon: isWeek ? ICON.week : ICON.gauge }, { dim: label }, { bar: p, tone: quotaTone(l.percentUsed), mark }, { bold: `${p}%` }]
++    if (reset) parts.push({ rule: true }, { dim: reset })
++    const alt = `${label} quota ${p}% used${mark === undefined ? '' : `, ${Math.round(mark * 100)}% of its time passed, resets in ${reset}`}`
++    const tip = `${label} quota: ${p}% used.${mark === undefined ? '' : ` The mark is the time passed, ${Math.round(mark * 100)}%: a bar beyond it uses the quota faster than it lasts. Resets in ${reset}.`}`
++    out.push(pill(`limit-${l.kind}`, alt, isWeek ? 'violet' : 'teal', parts, tip))
++  }
++  const { input, output, cacheRead, cacheWrite } = m.tokens
++  if (input + output + cacheRead + cacheWrite > 0) {
++    out.push(pill('input', `${short(input + cacheWrite)} tokens in`, 'rose', [{ icon: ICON.up }, { bold: short(input + cacheWrite) }], 'Tokens sent to Claude that were not in the cache, since the session started or was resumed. Subagents included.'))
++    out.push(pill('output', `${short(output)} tokens out`, 'green', [{ icon: ICON.down }, { bold: short(output) }], 'Tokens Claude wrote since the session started or was resumed. Subagents included.'))
++    out.push(pill('cached', `${short(cacheRead)} tokens read from the cache`, 'blue', [{ icon: ICON.layers }, { bold: short(cacheRead) }], 'Tokens read from the prompt cache, which cost less, since the session started or was resumed. Subagents included.'))
++  }
++  if (m.costUsd !== null) out.push(pill('cost', `Session cost $${m.costUsd.toFixed(2)}`, 'sand', [{ icon: ICON.coin }, { bold: `$${m.costUsd.toFixed(2)}` }], 'What the whole session has cost so far. An estimate, not your bill.'))
++  return out
++}
 diff --git a/hooks/register.tsx b/hooks/register.tsx
-index 80335ea..64f8586 100644
+index 80335ea..b0b24b0 100644
 --- a/hooks/register.tsx
 +++ b/hooks/register.tsx
-@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
+@@ -2,6 +2,10 @@ import { atom, read, update } from 'claude-code'
  import type { EngineInterface, Register } from 'claude-code'
  
  import type { Board, Step } from '../types'
++import { clean } from './charts'
 +import { registerMeter, syncMeter, watchUsage } from './meter'
++import { stepPill } from './pills'
++import { withTip } from './tip'
  
  const board = atom({ plugin: 'jstack', key: 'board' } as const, null)
  const OPS = 'set (playbook, steps), done (index), skip (index, reason), add (text), show'
-@@ -15,7 +16,7 @@ function isStep(x: unknown): x is Step {
+@@ -15,7 +19,7 @@ function isStep(x: unknown): x is Step {
    return typeof s.text === 'string' && typeof s.state === 'string' && STATES.has(s.state) && (s.reason === undefined || typeof s.reason === 'string')
  }
  
@@ -550,12 +828,18 @@ index 80335ea..64f8586 100644
  function toBoard(x: unknown): Board | null {
    if (typeof x !== 'object' || x === null) return null
    const b = x as Record<string, unknown>
-@@ -41,12 +42,14 @@ function rowText(b: Board, columns: number): string {
+@@ -37,16 +41,19 @@ function rowText(b: Board, columns: number): string {
+   const text = step
+     ? `${b.playbook} · step ${b.current + 1}/${b.steps.length} · ${done} done: ${step.text}`
+     : `${b.playbook} · ${b.steps.length}/${b.steps.length} finished · ${done} done`
+-  // Measure and cut by code point, not UTF-16 unit, so a wide character is never split
++  return cut(text, columns)
++}
++// Measure and cut by code point, not UTF-16 unit, so a wide character is never split
++function cut(text: string, columns: number): string {
    const cps = Array.from(text)
    return cps.length > columns ? cps.slice(0, Math.max(0, columns - 1)).join('') + '…' : text
  }
-+// A control character makes the engine refuse the whole band, and a line break splits the row
-+const clean = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim()
  function parse(input: Record<string, unknown>, size: number): Op | string {
 -  const str = (k: string) => (typeof input[k] === 'string' && (input[k] as string).trim()) || undefined
 +  const str = (k: string) => (typeof input[k] === 'string' && clean(input[k] as string)) || undefined
@@ -567,7 +851,7 @@ index 80335ea..64f8586 100644
        return playbook && steps.length && steps.every(s => s !== '')
          ? { op: 'set', playbook, steps }
          : 'set needs playbook (string) and steps (non-empty string array)'
-@@ -77,17 +80,17 @@ function apply(prev: Board | null, op: Op): Board | null {
+@@ -77,17 +84,17 @@ function apply(prev: Board | null, op: Op): Board | null {
    const steps = prev.steps.map((s, i) => (i === op.index - 1 ? { ...s, state: op.op, reason: op.reason } : s))
    return normalize(prev.playbook, steps)
  }
@@ -592,7 +876,7 @@ index 80335ea..64f8586 100644
      await $.tool.register({
        name: 'step',
        description:
-@@ -107,41 +110,52 @@ export const register: Register = on => {
+@@ -107,44 +114,70 @@ export const register: Register = on => {
        },
        isDeferred: false,
      })
@@ -655,7 +939,25 @@ index 80335ea..64f8586 100644
      if (!b || b.steps.length === 0) return next(e)
      const { Box, Text } = $.ui.resolve(e)
      const below = await next(e)
-@@ -153,11 +167,5 @@ export const register: Register = on => {
++    if (e.surface === 'desktop') {
++      const { Svg } = $.ui.resolve(e)
++      const p = stepPill(b)
++      // The widest pill takes about 40 columns
++      const text = cut(b.steps[b.current]?.text ?? 'All steps finished', Math.max(20, e.props.bodyColumns - 40))
++      return (
++        <Box flexDirection="column">
++          <Box key="step-row" flexDirection="row" alignItems="center" gap="sm">
++            {withTip({ Box, Text }, p.key, <Svg key={p.key} source={p.source} alt={p.alt} />, p.tip)}
++            <Text wrap="truncate-end">{text}</Text>
++          </Box>
++          {below}
++        </Box>
++      )
++    }
+     return (
+       <Box flexDirection="column">
+         <Text color="suggestion" wrap="truncate-end">{rowText(b, e.props.bodyColumns)}</Text>
+@@ -153,11 +186,5 @@ export const register: Register = on => {
      )
    }).catch(($, e, next) => next(e))
  
@@ -668,8 +970,27 @@ index 80335ea..64f8586 100644
 -  }).catch(($, e, next) => next(e))
 +  registerMeter(on)
  }
+diff --git a/hooks/tip.tsx b/hooks/tip.tsx
+new file mode 100644
+index 0000000..6843cd9
+--- /dev/null
++++ b/hooks/tip.tsx
+@@ -0,0 +1,13 @@
++import type { ElementTable } from 'claude-code'
++
++type Child = ReturnType<ElementTable<'desktop'>['Box']>
++// Text that shows while the pointer is on `child`. Desktop lifts a floating Box that only a hover shows onto a card of its
++// own, and sets that card's place, size and colors itself (read in Desktop 20.5529.0), so this sets none
++export function withTip({ Box, Text }: Pick<ElementTable<'desktop'>, 'Box' | 'Text'>, key: string, child: Child, tip: string) {
++  return (
++    <Box key={`tip-${key}`}>
++      {child}
++      <Box position="absolute" display="none" hover={{ display: 'flex' }}><Text size="caption">{tip}</Text></Box>
++    </Box>
++  )
++}
 diff --git a/skills/j-mode/SKILL.md b/skills/j-mode/SKILL.md
-index 38860eb..4521207 100644
+index 38860eb..87db033 100644
 --- a/skills/j-mode/SKILL.md
 +++ b/skills/j-mode/SKILL.md
 @@ -115,6 +115,6 @@ Keep a comment only for a non-obvious *why* the code can't show. Keep it concise
@@ -677,21 +998,21 @@ index 38860eb..4521207 100644
  ## Playbooks
  
 -Match the task to a playbook and open its steps at `playbooks/<title>.md`, with the title in kebab case. Copy its steps into the todolist tool first. When the `mcp__jstack__step` tool is present and you are the main session, not a subagent, mirror the list into it: `op: "set"` with the playbook name and the step texts as you open the todolist, `done` or `skip` with the step number as you go, and `set` again after `/clear` or `/branch`, which empty the band. The todolist stays the record. Large, cross-cutting, or unattended work, or a task no playbook fits, routes to the **figure-it-out** skill.
-+Match the task to a playbook and open its steps at `playbooks/<title>.md`, with the title in kebab case. Copy its steps into the todolist tool first. When the `mcp__jstack__step` tool is present and you are the main session, not a subagent, mirror the list into it: `op: "set"` with the playbook name and the step texts as you open the todolist, `done` or `skip` with the step number as you go, and `set` again after `/clear`, which empties the band. The todolist stays the record. The band also shows the context fill, prompt cache, cost, tokens, quota and the running subagents, so don't restate those figures in the reply. Large, cross-cutting, or unattended work, or a task no playbook fits, routes to the **figure-it-out** skill.
++Match the task to a playbook and open its steps at `playbooks/<title>.md`, with the title in kebab case. Copy its steps into the todolist tool first. When the `mcp__jstack__step` tool is present and you are the main session, not a subagent, mirror the list into it: `op: "set"` with the playbook name and the step texts as you open the todolist, `done` or `skip` with the step number as you go, and `set` again after `/clear`, which empties the band. The todolist stays the record. The band also shows the context fill, prompt cache, cost, tokens, quota and the running subagents, some only with its More on, so don't restate those figures in the reply unless asked. Large, cross-cutting, or unattended work, or a task no playbook fits, routes to the **figure-it-out** skill.
  
  Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
 diff --git a/tests/charts.test.tsx b/tests/charts.test.tsx
 new file mode 100644
-index 0000000..562cd86
+index 0000000..ef64889
 --- /dev/null
 +++ b/tests/charts.test.tsx
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,176 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf } from 'claude-code'
 +
 +const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 160, scroll: { offset: 0, bodyRows: 10 }, view: {} }
-+const START = 'The charts start when a turn ends.'
++const START = 'The charts start with the first reply.'
 +function world(on: On) {
 +  const w = { percent: 18 as number | undefined, panes: [] as string[], canPlace: true, isShown: true, toasts: [] as string[], opened: 0, kept: [] as unknown[] }
 +  mock.env(on, { HOME: '/home/u' })
@@ -699,6 +1020,7 @@ index 0000000..562cd86
 +  mock.clock(on)
 +  on('session.id', () => ({ value: 'S1' }))
 +  on('session.start', () => ({ cwd: '/home/u' }))
++  on('session.surfaces', () => ({ value: ['desktop'] }))
 +  on('session.cwd', () => ({ value: '/home/u' }))
 +  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1_000_000, ...(w.percent === undefined ? {} : { percent: w.percent, tokens: w.percent * 10_000 }) }, rateLimits: [] } }))
 +  on('tool.register', ($, e) => ({ value: { tool: 'mcp__jstack__' + e.name } }))
@@ -749,8 +1071,15 @@ index 0000000..562cd86
 +  expect(w.panes).toEqual([])
 +  expect(w.toasts).toEqual(['the charts cannot be shown here'])
 +})
-+test('before a turn ends the panel says when it starts', async ($, on) => {
++test('during the first turn the panel draws the context so far', async ($, on) => {
 +  world(on)
++  await start($)
++  const ui = await pane($, 'desktop')
++  expect((await lines(ui)).slice(0, 2)).toEqual(['Context so far', '18% full'])
++  expect((await sources(ui))[0]).toContain('So far: 18%')
++})
++test('before any reading the panel says when it starts', async ($, on) => {
++  world(on).percent = undefined
 +  await start($)
 +  expect(await lines(await pane($, 'desktop'))).toEqual([START])
 +})
@@ -840,6 +1169,8 @@ index 0000000..562cd86
 +  expect((await sources(ui)).length).toBe(1)
 +  expect((await lines(ui)).some(l => l.startsWith('Tokens by model'))).toBe(false)
 +  expect((await ui.find({ type: 'Svg' }))?.props.isInteractive).toBe(true)
++  // Without a height Desktop squeezes an interactive drawing into 150 px
++  expect((await ui.find({ type: 'Svg' }))?.props.height).toBe(212)
 +})
 +test('the figures are kept with the conversation, for the last 40 turns', async ($, on) => {
 +  const w = world(on)
@@ -854,10 +1185,10 @@ index 0000000..562cd86
 +})
 diff --git a/tests/meter-band.test.tsx b/tests/meter-band.test.tsx
 new file mode 100644
-index 0000000..4595642
+index 0000000..02cc03f
 --- /dev/null
 +++ b/tests/meter-band.test.tsx
-@@ -0,0 +1,718 @@
+@@ -0,0 +1,966 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf, SessionUsage } from 'claude-code'
@@ -870,7 +1201,7 @@ index 0000000..4595642
 +  rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-22T15:40:00Z' }, { kind: 'seven_day', percentUsed: 60 }],
 +  cost: { usd: 0.42 },
 +}
-+type World = { commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; whileReading?: () => Promise<void> }
++type World = { commandFails?: boolean; surfaces?: ('terminal' | 'desktop')[]; commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; whileReading?: () => Promise<void> }
 +function world(on: On, w: World = {}) {
 +  const ran: unknown[] = []
 +  const toasts: string[] = []
@@ -891,15 +1222,17 @@ index 0000000..4595642
 +  on('session.id', () => ({ value: 'S1' }))
 +  on('tool.register', ($, e) => ({ value: { tool: 'mcp__jstack__' + e.name } }))
 +  on('session.start', () => ({ cwd: '/home/u' }))
++  on('session.surfaces', () => ({ value: w.surfaces ?? ['terminal', 'desktop'] }))
 +  on('session.cwd', () => ({ value: '/home/u' }))
 +  on('classic.SessionStart', () => ({}))
 +  on('command.list', () => ({ value: (w.commands ?? COMMANDS).map(name => ({ name, description: '', source: 'plugin' }) as never) }))
-+  on('command.run', ($, e) => { ran.push({ command: e.command, args: e.args }); return { text: '' } })
++  on('command.run', ($, e) => { if (w.commandFails) throw new Error('gone'); ran.push({ command: e.command, args: e.args }); return { text: '' } })
 +  on('session.usage', async () => { const value = w.usage ?? USAGE; await w.whileReading?.(); return w.usageDown ? ({ deny: 'refused' } as never) : { value } })
 +  on('fs.read', ($, e) => (e.path in files ? { value: files[e.path]! } : ({ deny: 'missing' } as never)))
 +  on('fs.exists', ($, e) => ({ value: e.path in files }))
 +  on('agent.spawn', () => ({ ...(spawned.shift() ?? { model: 'opus' }) }))
 +  on('turn.complete', () => ({ text: '' }))
++  on('turn.step', async function* ($, e) { yield CHUNK as never; return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: USAGE_1 } as never })
 +  on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } })
 +  const daemon: { down: boolean; whileLocal?: () => Promise<void>; isReplaced?: boolean; whileAsleep?: () => Promise<void> } = { down: w.daemonDown ?? false }
 +  let refusals = w.dashboardRefusals ?? 0
@@ -914,8 +1247,19 @@ index 0000000..4595642
 +
 +const start = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/home/u' })
 +const USAGE_1 = { model: 'claude-opus-5-5', input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 3000, cache_creation_input_tokens: 0 }
-+const turn = ($: Engine, extra: Record<string, unknown> = {}) =>
++const CHUNK = { kind: 'text', index: 0, text: 'hi' }
++// One model request, as the engine streams it; answers the chunks that came through
++async function step($: Engine, extra: Record<string, unknown> = {}): Promise<unknown[]> {
++  const chunks: unknown[] = []
++  for await (const chunk of $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-5', messageCount: 1, ...extra } as never)) chunks.push(chunk)
++  return chunks
++}
++const complete = ($: Engine, extra: Record<string, unknown> = {}) =>
 +  $.turn.complete({ answer: '', durationMs: 65000, isAborted: false, reason: 'answer', turnId: 't1', usage: USAGE_1, ...extra } as never)
++async function turn($: Engine, extra: Record<string, unknown> = {}): Promise<void> {
++  await step($, 'agentId' in extra ? { agentId: extra.agentId } : {})
++  await complete($, extra)
++}
 +const spawn = ($: Engine, subagentType = 'Explore') => $.agent.spawn({ subagentType, description: 'look', prompt: 'look', tool_use_id: 'tu', background: true, fork: false, parentModel: 'opus' } as never)
 +const mount = ($: Engine, surface: 'terminal' | 'desktop' = 'terminal', props = BAND) =>
 +  $.ui.mount({ plugin: 'jstack', surface, component: 'AbovePrompt', props })
@@ -939,11 +1283,18 @@ index 0000000..4595642
 +  await turn($)
 +  for (const surface of ['terminal', 'desktop'] as const) {
 +    const ui = await mount($, surface)
-+    expect((await ui.find({ type: 'Text', text: 'context 38%' }))?.props.color).toBe('success')
++    const context = await ui.find({ type: 'Text', text: 'context 38%' })
++    if (surface === 'terminal') expect(context?.props.color).toBe('success')
++    else expect(context).toBeUndefined()
 +    expect(await ui.find({ type: 'Text', text: /^cost/ })).toBeUndefined()
-+    expect((await ui.find({ key: 'level' }))?.props.value).toBe('full')
-+    const options = (await ui.find({ key: 'actions' }))?.props.options as { label: string }[]
-+    expect(options.map(o => o.label)).toEqual(['…', 'Simplify', 'Review', 'Remember', 'Board', 'Check'])
++    if (surface === 'terminal') {
++      expect((await ui.find({ key: 'level' }))?.props.value).toBe('full')
++      const options = (await ui.find({ key: 'actions' }))?.props.options as { label: string }[]
++      expect(options.map(o => o.label)).toEqual(['…', 'Simplify', 'Review', 'Remember', 'Board', 'Check'])
++    } else {
++      expect((await ui.find({ key: 'level' }))?.props.label).toBe('Level: full')
++      expect((await ui.find({ key: 'actions' }))?.props.label).toBe('Actions')
++    }
 +    expect((await ui.find({ key: 'details' }))?.props.label).toBe('More')
 +    expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
 +    await ui.unmount()
@@ -1383,7 +1734,7 @@ index 0000000..4595642
 +  await turn($)
 +  for (const surface of ['terminal', 'desktop'] as const) {
 +    const ui = await mount($, surface)
-+    const metrics = await ui.find({ key: 'metrics' })
++    const metrics = await ui.find({ key: surface === 'terminal' ? 'metrics' : 'pills' })
 +    expect(metrics?.props.flexWrap).toBe('wrap')
 +    expect('width' in (metrics?.props ?? { width: 0 })).toBe(false)
 +    const root = JSON.parse(JSON.stringify(await ui.drawn())) as { children: { children?: unknown[] }[] }
@@ -1576,8 +1927,236 @@ index 0000000..4595642
 +    expect(await ui.find({ key: 'actions' })).toBeDefined()
 +    expect((await memoryButton(ui))?.text).toBe('Memory · on')
 +  })
++
++type Drawn = { findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown> }[]> }
++// The figures: a control's drawing sits in a Button of the same label
++const alts = async (ui: Drawn) => {
++  const controls = new Set((await ui.findAll({ type: 'Button' })).map(b => b.props.label))
++  return (await ui.findAll({ type: 'Svg' })).map(n => String(n.props.alt)).filter(a => !controls.has(a))
++}
++const source = async (ui: Drawn, alt: RegExp) => String((await ui.findAll({ type: 'Svg' })).find(n => alt.test(String(n.props.alt)))?.props.source)
++// The mock clock starts at 0, so these windows are 53% and 12% through
++const LIMITS: SessionUsage['rateLimits'] = [{ kind: 'five_hour', percentUsed: 20, resetsAt: new Date(140 * MIN).toISOString() }, { kind: 'seven_day', percentUsed: 82, resetsAt: new Date(148 * 60 * MIN).toISOString() }]
++test('Desktop draws a pill per figure, and the terminal none', async ($, on) => {
++  world(on, { usage: { ...USAGE, rateLimits: LIMITS, promptCache: { isWarm: true, expiresAt: 43 * MIN, ttl: '1h' } } })
++  await start($)
++  await turn($)
++  const ui = await mount($, 'desktop')
++  expect(await alts(ui)).toEqual([
++    'Context 38% full',
++    'Prompt cache warm for 43m',
++    '5h quota 20% used, 53% of its time passed, resets in 2h 20m',
++    '1.0k tokens in',
++    '200 tokens out',
++    '3.0k tokens read from the cache',
++    'Session cost $0.42',
++  ])
++  expect(await ui.find({ type: 'Text', text: /^(context|cache)/ })).toBeUndefined()
++  expect(await source(ui, /^5h/)).toContain('class="success"')
++  expect(await alts(await mount($, 'terminal'))).toEqual([])
++})
++test('in Desktop More adds only what the pills leave out', async ($, on) => {
++  world(on, { details: true, usage: { ...USAGE, rateLimits: LIMITS } })
++  await start($)
++  await turn($)
++  const ui = await mount($, 'desktop')
++  expect(await alts(ui)).toContain('7d quota 82% used, 12% of its time passed, resets in 6d 4h')
++  expect(await source(ui, /^7d quota/)).toContain('class="warning"')
++  const more = (await alts(ui)).slice(7)
++  expect(more.slice(0, 2)).toEqual(['1 turn', 'Agent time 1m 5s'])
++  expect(more[2]).toMatch(/^5h resets \d{1,2}:\d{2} [AP]M$/)
++  expect(more[3]).toMatch(/^7d resets \w{3} \w{3} \d{2}, \d{1,2}:\d{2} [AP]M$/)
++  await ui.press({ key: 'details' })
++  // Collapsed, the weekly quota goes too
++  expect((await alts(ui)).length).toBe(6)
++  expect((await alts(ui)).some(a => a.startsWith('7d'))).toBe(false)
++})
++test('the pills say what is missing: no context yet, a cold cache, a quota without a reset', async ($, on) => {
++  world(on, { usage: { startedAt: 0, context: { window: 200000 }, rateLimits: [{ kind: 'spend_limit', percentUsed: 97 }], promptCache: { isWarm: false, expiresAt: 0, ttl: '1h', recacheTokens: 219982 } } })
++  await start($)
++  const ui = await mount($, 'desktop')
++  expect(await alts(ui)).toEqual(['Context not known yet', 'Prompt cache cold, 220.0k tokens to re-cache', 'spend quota 97% used'])
++  expect(await source(ui, /^spend/)).toContain('class="error"')
++  expect((await ui.findAll({ type: 'Svg' })).some(n => /NaN|undefined/.test(String(n.props.source)))).toBe(false)
++})
++test('tokens move with each request, a subagent\'s included, and turns only when one ends', async ($, on) => {
++  world(on, { details: true })
++  await start($)
++  const ui = await mount($)
++  await step($)
++  expect((await tile(ui, 'tokens')).text).toEqual(['tokens', '1.0k in · 200 out', '3.0k cached'])
++  await step($, { agentId: 'a1' })
++  await complete($)
++  expect((await tile(ui, 'tokens')).text).toEqual(['tokens', '2.0k in · 400 out', '6.0k cached'])
++  expect((await tile(ui, 'turns')).text).toEqual(['turns', '1'])
++})
++test('an idle band redraws for a weekly countdown once an hour, not once a minute', async ($, on) => {
++  const { clock, draws } = world(on, { usage: { ...USAGE, rateLimits: [LIMITS[1]!] } })
++  await start($)
++  await mount($, 'desktop')
++  await clock.advance(MIN)
++  const settled = draws.count
++  await clock.advance(50 * MIN)
++  expect(draws.count).toBe(settled)
++  await clock.advance(20 * MIN)
++  expect(draws.count).toBe(settled + 1)
++})
++test('an idle terminal does not redraw for a countdown only the pills show', async ($, on) => {
++  const { clock, draws } = world(on, { surfaces: ['terminal'], usage: { ...USAGE, rateLimits: [LIMITS[0]!] } })
++  await start($)
++  await mount($)
++  await clock.advance(MIN)
++  const settled = draws.count
++  await clock.advance(60 * MIN)
++  expect(draws.count).toBe(settled)
++})
++test('a turn whose requests the engine hid counts its tokens when it ends', async ($, on) => {
++  world(on, { details: true })
++  await start($)
++  await complete($, { agentId: 'fork', turnId: 'hidden' })
++  await turn($)
++  expect((await tile(await mount($), 'tokens')).text).toEqual(['tokens', '2.0k in · 400 out', '6.0k cached'])
++})
++test('a request that a /clear overtakes adds nothing to the new session', async ($, on) => {
++  const w: World = { details: true }
++  world(on, w)
++  await start($)
++  await turn($)
++  w.whileReading = async () => { w.whileReading = undefined; await $.classic.SessionStart({ source: 'clear' }) }
++  await step($)
++  const ui = await mount($, 'desktop')
++  expect(await alts(ui)).toEqual(['Context not known yet'])
++})
++test('a quota window shows its time with a clock slightly behind, and goes once it has reset', async ($, on) => {
++  const usage: SessionUsage = { ...USAGE, rateLimits: [{ kind: 'five_hour', percentUsed: 97, resetsAt: new Date(300 * MIN + 20_000).toISOString() }] }
++  const { clock } = world(on, { usage })
++  await start($)
++  const ui = await mount($, 'desktop')
++  expect(await alts(ui)).toContain('5h quota 97% used, 0% of its time passed, resets in 5h 0m')
++  usage.rateLimits = [{ kind: 'five_hour', percentUsed: 97, resetsAt: new Date(2 * MIN).toISOString() }]
++  await clock.advance(TICK)
++  expect((await alts(ui)).some(a => a.startsWith('5h'))).toBe(true)
++  await clock.advance(2 * MIN)
++  expect((await alts(ui)).some(a => a.startsWith('5h'))).toBe(false)
++})
++test('in Desktop every pill, figure or control, has its hover text, and the terminal has none', async ($, on) => {
++  world(on, { memory: MEMORY, details: true, spawned: [{ model: 'claude-opus-5-5', agentId: 'a1' }] })
++  await start($)
++  await spawn($)
++  await turn($)
++  const ui = await mount($, 'desktop')
++  await ui.press({ key: 'actions' })
++  expect(await ui.findAll({ type: 'Select' })).toEqual([])
++  const cards = (await ui.findAll({ type: 'Box' })).filter(b => b.props.display === 'none')
++  expect(cards.length).toBe((await ui.findAll({ type: 'Svg' })).length)
++  expect(cards.every(c => c.text.length > 10)).toBe(true)
++  // The kit's lookup leaves `hover` out of the props, so it is counted in the drawing
++  expect(JSON.stringify(await ui.drawn()).split('"hover":{"display":"flex"}').length - 1).toBe(cards.length)
++  expect(await ui.find({ type: 'Text', text: 'Hindsight memory is running on this machine. Press to open its dashboard.' })).toBeDefined()
++  expect(JSON.stringify(await (await mount($, 'terminal')).drawn()).includes('"hover"')).toBe(false)
++})
++test('in Desktop Level and Actions open their choices as pills, one at a time, and a pick runs and closes them', async ($, on) => {
++  const { ran } = world(on)
++  await start($)
++  const ui = await mount($, 'desktop')
++  expect(await ui.find({ key: 'level:lite' })).toBeUndefined()
++  await ui.press({ key: 'level' })
++  await ui.press({ key: 'actions' })
++  expect(await ui.find({ key: 'level:lite' })).toBeUndefined()
++  await ui.press({ key: 'action:simplify' })
++  expect(await ui.find({ key: 'action:simplify' })).toBeUndefined()
++  await ui.press({ key: 'level' })
++  await ui.press({ key: 'level:lite' })
++  expect(ran).toEqual([{ command: 'simplify', args: '' }, { command: 'ponytail:ponytail', args: 'lite' }])
++  await ui.press({ key: 'level' })
++  await ui.press({ key: 'level' })
++  expect(await ui.find({ key: 'level:lite' })).toBeUndefined()
++})
++test('in Desktop Agents lists the running agents as pills, their type cleaned and escaped', async ($, on) => {
++  world(on, { spawned: [{ model: 'claude-opus-5-5', agentId: 'a1' }] })
++  await start($)
++  expect(await (await mount($, 'desktop')).find({ key: 'agents' })).toBeUndefined()
++  await spawn($, '<b>&\u001bx')
++  const ui = await mount($, 'desktop')
++  expect(await alts(ui)).toContain('Agents: 1 running, 0 done')
++  await ui.press({ key: 'agents' })
++  expect(await source(ui, /^<b>& x on opus/)).toContain('&#60;b&#62;&#38; x')
++  await turn($, { agentId: 'a1' })
++  expect(await ui.find({ key: 'agents' })).toBeUndefined()
++})
++test('a gateway quota has one name in its pill and its reset', async ($, on) => {
++  world(on, { details: true, usage: { ...USAGE, rateLimits: [{ kind: 'spend_limit', percentUsed: 9, resetsAt: '2026-10-28T15:40:00Z' }] } })
++  await start($)
++  await turn($)
++  const drawn = await alts(await mount($, 'desktop'))
++  expect(drawn).toContain('spend quota 9% used')
++  expect(drawn.some(a => a.startsWith('spend resets '))).toBe(true)
++})
++test('a turn end that a /clear overtakes adds nothing to the new session', async ($, on) => {
++  const w: World = { details: true }
++  world(on, w)
++  await start($)
++  await turn($)
++  await step($)
++  w.whileReading = async () => { w.whileReading = undefined; await $.classic.SessionStart({ source: 'clear' }) }
++  await complete($)
++  expect(await alts(await mount($, 'desktop'))).toEqual(['Context not known yet'])
++  // The kit's /clear leaves the charts, so they hold the first turn's reading and not a second one
++  expect(await (await $.ui.mount({ plugin: 'jstack', surface: 'terminal', component: 'Pane', requestId: 'jstack-charts', props: {} as never })).find({ type: 'Text', text: '38%' })).toBeDefined()
++})
++test('the reply passes through the token count untouched', async ($, on) => {
++  world(on)
++  await start($)
++  expect(await step($)).toEqual([CHUNK])
++})
++test('a request that could not be counted is made up for when its turn ends', async ($, on) => {
++  let refusals = 0
++  world(on, { details: true })
++  on('state.set', { plugin: 'jstack', key: 'meter' }, ($, e, next) => (refusals-- > 0 ? ({ deny: 'refused' } as never) : next(e)))
++  await start($)
++  refusals = 1
++  await turn($)
++  expect((await tile(await mount($), 'tokens')).text[1]).toBe('1.0k in · 200 out')
++})
++test('the pills draw their figures, gauges, mark and colours', async ($, on) => {
++  world(on, { memory: MEMORY, daemonDown: true, usage: { ...USAGE, context: { window: 200000, percent: 90 }, rateLimits: LIMITS, promptCache: { isWarm: true, expiresAt: 8 * MIN, ttl: '1h' } } })
++  await start($)
++  await turn($)
++  const ui = await mount($, 'desktop')
++  const context = await source(ui, /^Context/)
++  expect(context).toContain('>90%</text>')
++  expect(context).toMatch(/class="error" x="[\d.]+" y="10" width="39.6"/)
++  expect(await source(ui, /^5h/)).toMatch(/class="success" x="[\d.]+" y="10" width="8.8".*class="k"/)
++  expect(await source(ui, /^Prompt cache/)).toMatch(/class="b w"[^>]*>8m</)
++  expect(await source(ui, /^Memory: down/)).toContain('<circle class="warning"')
++})
++test('tokens written to the cache count as tokens in', async ($, on) => {
++  world(on, { details: true })
++  await start($)
++  await complete($, { turnId: 'hidden', usage: { ...USAGE_1, cache_creation_input_tokens: 4000 } })
++  expect((await tile(await mount($), 'tokens')).text[1]).toBe('5.0k in · 200 out')
++  expect(await alts(await mount($, 'desktop'))).toContain('5.0k tokens in')
++})
++test('in Desktop Memory opens its dashboard, and the band yields to a survey', async ($, on) => {
++  world(on, { memory: MEMORY })
++  let runs = 0
++  on('process.run', () => { runs++; return { value: PASS } })
++  await start($)
++  await (await mount($, 'desktop')).press({ key: 'memory' })
++  expect(runs).toBe(2)
++  expect(await (await mount($, 'desktop', { ...BAND, hasSurvey: true })).find({ key: 'details' })).toBeUndefined()
++})
++test('a pick whose command cannot run says so', async ($, on) => {
++  const { toasts } = world(on, { commandFails: true })
++  await start($)
++  const ui = await mount($, 'desktop')
++  await ui.press({ key: 'actions' })
++  await ui.press({ key: 'action:simplify' })
++  expect(toasts.length).toBe(1)
++  expect(toasts[0]).toMatch(/^could not run the command: /)
++})
 diff --git a/tests/step-band.test.tsx b/tests/step-band.test.tsx
-index 6fe6129..59ea351 100644
+index 6fe6129..00c7272 100644
 --- a/tests/step-band.test.tsx
 +++ b/tests/step-band.test.tsx
 @@ -7,10 +7,15 @@ const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: fals
@@ -1598,7 +2177,7 @@ index 6fe6129..59ea351 100644
    on('ui.render', () => ({ type: 'Text', props: {}, children: ['below'] }))
    return saved
  }
-@@ -26,7 +31,7 @@ test('session.start registers step upfront', async ($, on) => {
+@@ -26,13 +31,17 @@ test('session.start registers step upfront', async ($, on) => {
    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
    expect(specs[0]).toMatchObject({ name: 'step', isDeferred: false })
  })
@@ -1607,16 +2186,30 @@ index 6fe6129..59ea351 100644
    const saved = world(on)
    const first = await set($)
    expect(first.result).toBe('Feature\n1. [ ] Name the shape\n2. [ ] Write the test\n3. [ ] Implement')
-@@ -42,7 +47,7 @@ test('set, done and skip draw the row on both surfaces and save the list', async
+   for (const surface of ['terminal', 'desktop'] as const) {
+     const ui = await mount($, surface)
+-    expect(await ui.find({ type: 'Text', text: 'Feature · step 1/3 · 0 done: Name the shape' })).toBeDefined()
++    if (surface === 'terminal') expect(await ui.find({ type: 'Text', text: 'Feature · step 1/3 · 0 done: Name the shape' })).toBeDefined()
++    else {
++      expect((await ui.find({ type: 'Svg' }))?.props.alt).toBe('Feature: step 1 of 3')
++      expect(await ui.find({ type: 'Text', text: 'Name the shape' })).toBeDefined()
++    }
+     expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
+     await ui.unmount()
+   }
+@@ -41,8 +50,10 @@ test('set, done and skip draw the row on both surfaces and save the list', async
+   expect(skipped.result).toContain('2. [-] Write the test (skip: covered by the existing suite)')
    const ui = await mount($, 'terminal')
    expect(await ui.find({ type: 'Text', text: 'Feature · step 3/3 · 1 done: Implement' })).toBeDefined()
++  // Two of three closed: 29.3 of the gauge's 44
++  expect(String((await (await mount($, 'desktop')).find({ type: 'Svg' }))?.props.source)).toMatch(/width="29.3".*>3\/3<\/text>/)
    await ui.unmount()
 -  expect(saved.get('steps:S1')).toMatchObject({ playbook: 'Feature', current: 2 })
 +  expect([...saved.keys()]).toEqual([])
  })
  test('parallel done calls both land', async ($, on) => {
    world(on)
-@@ -98,26 +103,6 @@ test('the band yields to a survey', async ($, on) => {
+@@ -98,26 +109,6 @@ test('the band yields to a survey', async ($, on) => {
    expect(await ui.find({ type: 'Text', text: /Feature/ })).toBeUndefined()
    expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
  })
@@ -1643,7 +2236,7 @@ index 6fe6129..59ea351 100644
  test('add appends a step and moves current onto it', async ($, on) => {
    world(on)
    await call($, { op: 'set', playbook: 'Feature', steps: ['Only'] })
-@@ -132,23 +117,6 @@ test('a set and a done in one turn answer what they did', async ($, on) => {
+@@ -132,23 +123,6 @@ test('a set and a done in one turn answer what they did', async ($, on) => {
    const shown = (await call($, { op: 'show' })).result as string
    expect(shown.includes('1. [x] Name the shape')).toBe((done.result as string).includes('1. [x] Name the shape'))
  })
@@ -1667,7 +2260,7 @@ index 6fe6129..59ea351 100644
  test('a long row with wide characters is cut at a code point', async ($, on) => {
    world(on)
    await call($, { op: 'set', playbook: 'Feature', steps: ['🐛'.repeat(60)] })
-@@ -156,15 +124,6 @@ test('a long row with wide characters is cut at a code point', async ($, on) =>
+@@ -156,15 +130,6 @@ test('a long row with wide characters is cut at a code point', async ($, on) =>
    const row = await ui.find({ type: 'Text', text: /^Feature/ })
    expect(row?.text.endsWith('🐛…')).toBe(true)
  })
@@ -1683,7 +2276,7 @@ index 6fe6129..59ea351 100644
  test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
    world(on)
    await call($, { op: 'set', playbook: 'F', steps: ['🐛'.repeat(7)] })
-@@ -172,12 +131,55 @@ test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
+@@ -172,12 +137,55 @@ test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
    const row = await ui.find({ type: 'Text', text: /^F/ })
    expect(row?.text).toBe('F · step 1/1 · 0 done: ' + '🐛'.repeat(7))
  })
@@ -1728,7 +2321,7 @@ index 6fe6129..59ea351 100644
 +  expect((await call($, { op: 'show' })).result).toBe('Fea ture\n1. [ ] a [31mred b\n2. [-] Next (skip: not needed)')
 +  for (const surface of ['terminal', 'desktop'] as const) {
 +    const ui = await mount($, surface)
-+    expect(await ui.find({ type: 'Text', text: 'Fea ture · step 1/2 · 0 done: a [31mred b' })).toBeDefined()
++    expect(await ui.find({ type: 'Text', text: surface === 'terminal' ? 'Fea ture · step 1/2 · 0 done: a [31mred b' : 'a [31mred b' })).toBeDefined()
 +    await ui.unmount()
 +  }
 +})
@@ -1745,15 +2338,16 @@ index 6fe6129..59ea351 100644
 +  expect([...saved.keys()]).toEqual(['details'])
  })
 diff --git a/types/index.d.ts b/types/index.d.ts
-index 0b7920e..0868e66 100644
+index 0b7920e..a5ba8d9 100644
 --- a/types/index.d.ts
 +++ b/types/index.d.ts
-@@ -2,8 +2,45 @@ export type StepState = 'todo' | 'done' | 'skip'
+@@ -2,8 +2,48 @@ export type StepState = 'todo' | 'done' | 'skip'
  export type Step = { text: string; state: StepState; reason?: string }
  export type Board = { playbook: string; steps: Step[]; current: number }
  
 +export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
-+export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
++// minutesLeft is null without a reset time, for a window of unknown length, and where no Desktop draws the pills
++export type Limit = { kind: string; percentUsed: number; resetsAt?: string; minutesLeft: number | null }
 +// The main conversation's prompt cache. Whole minutes, so an idle band redraws once a minute; 0 is a cold one
 +export type Cache = { minutesLeft: number; isLow: boolean; recacheTokens: number | null }
 +export type Meter = {
@@ -1780,6 +2374,8 @@ index 0b7920e..0868e66 100644
 +  // Persisted in $.store: the metrics row shown, and the running agents listed one per line
 +  details: boolean
 +  agentsOpen: boolean
++  // Which control's choices are shown in Desktop, where they are a row of pills
++  menu: 'level' | 'actions' | null
 +}
 +
 +// Percent of the context window at the end of each main turn, oldest first; the last reading in tokens; and each model's tokens
