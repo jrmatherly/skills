@@ -3,7 +3,8 @@ export type Step = { text: string; state: StepState; reason?: string }
 export type Board = { playbook: string; steps: Step[]; current: number }
 
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
-export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
+// minutesLeft is null without a reset time, for a window of unknown length, and where no Desktop draws the pills
+export type Limit = { kind: string; percentUsed: number; resetsAt?: string; minutesLeft: number | null }
 // The main conversation's prompt cache. Whole minutes, so an idle band redraws once a minute; 0 is a cold one
 export type Cache = { minutesLeft: number; isLow: boolean; recacheTokens: number | null }
 export type Meter = {

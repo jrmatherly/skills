@@ -10,7 +10,7 @@ const USAGE: SessionUsage = {
   rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-22T15:40:00Z' }, { kind: 'seven_day', percentUsed: 60 }],
   cost: { usd: 0.42 },
 }
-type World = { commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; whileReading?: () => Promise<void> }
+type World = { surfaces?: ('terminal' | 'desktop')[]; commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; whileReading?: () => Promise<void> }
 function world(on: On, w: World = {}) {
   const ran: unknown[] = []
   const toasts: string[] = []
@@ -31,6 +31,7 @@ function world(on: On, w: World = {}) {
   on('session.id', () => ({ value: 'S1' }))
   on('tool.register', ($, e) => ({ value: { tool: 'mcp__jstack__' + e.name } }))
   on('session.start', () => ({ cwd: '/home/u' }))
+  on('session.surfaces', () => ({ value: w.surfaces ?? ['terminal', 'desktop'] }))
   on('session.cwd', () => ({ value: '/home/u' }))
   on('classic.SessionStart', () => ({}))
   on('command.list', () => ({ value: (w.commands ?? COMMANDS).map(name => ({ name, description: '', source: 'plugin' }) as never) }))
@@ -40,6 +41,7 @@ function world(on: On, w: World = {}) {
   on('fs.exists', ($, e) => ({ value: e.path in files }))
   on('agent.spawn', () => ({ ...(spawned.shift() ?? { model: 'opus' }) }))
   on('turn.complete', () => ({ text: '' }))
+  on('turn.step', async function* ($, e) { return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: USAGE_1 } as never })
   on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } })
   const daemon: { down: boolean; whileLocal?: () => Promise<void>; isReplaced?: boolean; whileAsleep?: () => Promise<void> } = { down: w.daemonDown ?? false }
   let refusals = w.dashboardRefusals ?? 0
@@ -54,8 +56,16 @@ function world(on: On, w: World = {}) {
 
 const start = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/home/u' })
 const USAGE_1 = { model: 'claude-opus-5-5', input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 3000, cache_creation_input_tokens: 0 }
-const turn = ($: Engine, extra: Record<string, unknown> = {}) =>
+// One model request, as the engine streams it
+async function step($: Engine, extra: Record<string, unknown> = {}): Promise<void> {
+  for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-5', messageCount: 1, ...extra } as never)) void _
+}
+const complete = ($: Engine, extra: Record<string, unknown> = {}) =>
   $.turn.complete({ answer: '', durationMs: 65000, isAborted: false, reason: 'answer', turnId: 't1', usage: USAGE_1, ...extra } as never)
+async function turn($: Engine, extra: Record<string, unknown> = {}): Promise<void> {
+  await step($, 'agentId' in extra ? { agentId: extra.agentId } : {})
+  await complete($, extra)
+}
 const spawn = ($: Engine, subagentType = 'Explore') => $.agent.spawn({ subagentType, description: 'look', prompt: 'look', tool_use_id: 'tu', background: true, fork: false, parentModel: 'opus' } as never)
 const mount = ($: Engine, surface: 'terminal' | 'desktop' = 'terminal', props = BAND) =>
   $.ui.mount({ plugin: 'jstack', surface, component: 'AbovePrompt', props })
@@ -79,7 +89,9 @@ test('collapsed by default: context, the two menus and More, no metrics', async 
   await turn($)
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await mount($, surface)
-    expect((await ui.find({ type: 'Text', text: 'context 38%' }))?.props.color).toBe('success')
+    const context = await ui.find({ type: 'Text', text: 'context 38%' })
+    if (surface === 'terminal') expect(context?.props.color).toBe('success')
+    else expect(context).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: /^cost/ })).toBeUndefined()
     expect((await ui.find({ key: 'level' }))?.props.value).toBe('full')
     const options = (await ui.find({ key: 'actions' }))?.props.options as { label: string }[]
@@ -716,3 +728,103 @@ for (const source of ['resume', 'fork'] as const)
     expect(await ui.find({ key: 'actions' })).toBeDefined()
     expect((await memoryButton(ui))?.text).toBe('Memory · on')
   })
+
+type Drawn = { findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown> }[]> }
+const alts = async (ui: Drawn) => (await ui.findAll({ type: 'Svg' })).map(n => String(n.props.alt))
+const source = async (ui: Drawn, alt: RegExp) => String((await ui.findAll({ type: 'Svg' })).find(n => alt.test(String(n.props.alt)))?.props.source)
+// The mock clock starts at 0, so these windows are 53% and 12% through
+const LIMITS: SessionUsage['rateLimits'] = [{ kind: 'five_hour', percentUsed: 20, resetsAt: new Date(140 * MIN).toISOString() }, { kind: 'seven_day', percentUsed: 82, resetsAt: new Date(148 * 60 * MIN).toISOString() }]
+test('Desktop draws a pill per figure, and the terminal none', async ($, on) => {
+  world(on, { usage: { ...USAGE, rateLimits: LIMITS, promptCache: { isWarm: true, expiresAt: 43 * MIN, ttl: '1h' } } })
+  await start($)
+  await turn($)
+  const ui = await mount($, 'desktop')
+  expect(await alts(ui)).toEqual([
+    'Context 38% full',
+    'Prompt cache warm for 43m',
+    '5h quota 20% used, 53% of its time passed, resets in 2h 20m',
+    '7d quota 82% used, 12% of its time passed, resets in 6d 4h',
+    '1.0k tokens in',
+    '200 tokens out',
+    '3.0k tokens read from the cache',
+    'Session cost $0.42',
+  ])
+  expect(await ui.find({ type: 'Text', text: /^(context|cache)/ })).toBeUndefined()
+  expect(await source(ui, /^5h/)).toContain('class="success"')
+  expect(await source(ui, /^7d/)).toContain('class="warning"')
+  expect(await alts(await mount($, 'terminal'))).toEqual([])
+})
+test('in Desktop More adds only what the pills leave out', async ($, on) => {
+  world(on, { details: true, usage: { ...USAGE, rateLimits: LIMITS } })
+  await start($)
+  await turn($)
+  const ui = await mount($, 'desktop')
+  expect((await tile(ui, 'turns')).text).toEqual(['turns', '1'])
+  expect((await tile(ui, 'time')).text).toEqual(['agent time', '1m 5s'])
+  expect((await tile(ui, 'limit-seven_day')).text[0]).toBe('7d quota resets')
+  for (const gone of ['cost', 'tokens']) expect((await tile(ui, gone)).text).toEqual([])
+})
+test('the pills say what is missing: no context yet, a cold cache, a quota without a reset', async ($, on) => {
+  world(on, { usage: { startedAt: 0, context: { window: 200000 }, rateLimits: [{ kind: 'spend_limit', percentUsed: 97 }], promptCache: { isWarm: false, expiresAt: 0, ttl: '1h', recacheTokens: 219982 } } })
+  await start($)
+  const ui = await mount($, 'desktop')
+  expect(await alts(ui)).toEqual(['Context not known yet', 'Prompt cache cold, 220.0k tokens to re-cache', 'spend quota 97% used'])
+  expect(await source(ui, /^spend/)).toContain('class="error"')
+  expect((await ui.findAll({ type: 'Svg' })).some(n => /NaN|undefined/.test(String(n.props.source)))).toBe(false)
+})
+test('tokens move with each request, a subagent\'s included, and turns only when one ends', async ($, on) => {
+  world(on, { details: true })
+  await start($)
+  const ui = await mount($)
+  await step($)
+  expect((await tile(ui, 'tokens')).text).toEqual(['tokens', '1.0k in · 200 out', '3.0k cached'])
+  await step($, { agentId: 'a1' })
+  await complete($)
+  expect((await tile(ui, 'tokens')).text).toEqual(['tokens', '2.0k in · 400 out', '6.0k cached'])
+  expect((await tile(ui, 'turns')).text).toEqual(['turns', '1'])
+})
+test('an idle band redraws for a weekly countdown once an hour, not once a minute', async ($, on) => {
+  const { clock, draws } = world(on, { usage: { ...USAGE, rateLimits: [LIMITS[1]!] } })
+  await start($)
+  await mount($, 'desktop')
+  await clock.advance(MIN)
+  const settled = draws.count
+  await clock.advance(50 * MIN)
+  expect(draws.count).toBe(settled)
+  await clock.advance(20 * MIN)
+  expect(draws.count).toBe(settled + 1)
+})
+test('an idle terminal does not redraw for a countdown only the pills show', async ($, on) => {
+  const { clock, draws } = world(on, { surfaces: ['terminal'], usage: { ...USAGE, rateLimits: [LIMITS[0]!] } })
+  await start($)
+  await mount($)
+  await clock.advance(MIN)
+  const settled = draws.count
+  await clock.advance(60 * MIN)
+  expect(draws.count).toBe(settled)
+})
+test('a turn whose requests the engine hid counts its tokens when it ends', async ($, on) => {
+  world(on, { details: true })
+  await start($)
+  await complete($, { agentId: 'fork', turnId: 'hidden' })
+  await turn($)
+  expect((await tile(await mount($), 'tokens')).text).toEqual(['tokens', '2.0k in · 400 out', '6.0k cached'])
+})
+test('a request that a /clear overtakes adds nothing to the new session', async ($, on) => {
+  const w: World = { details: true }
+  world(on, w)
+  await start($)
+  await turn($)
+  w.whileReading = async () => { w.whileReading = undefined; await $.classic.SessionStart({ source: 'clear' }) }
+  await step($)
+  const ui = await mount($, 'desktop')
+  expect(await alts(ui)).toEqual(['Context not known yet'])
+})
+test('a quota window shows its time with a clock slightly behind, and goes once it has reset', async ($, on) => {
+  const { clock } = world(on, { usage: { ...USAGE, rateLimits: [{ kind: 'five_hour', percentUsed: 97, resetsAt: new Date(300 * MIN + 20_000).toISOString() }] } })
+  await start($)
+  const ui = await mount($, 'desktop')
+  expect(await alts(ui)).toContain('5h quota 97% used, 0% of its time passed, resets in 5h 0m')
+  await clock.advance(301 * MIN)
+  expect((await alts(ui)).some(a => a.startsWith('5h'))).toBe(false)
+})

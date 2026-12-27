@@ -1,28 +1,11 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, On, SessionPromptCache, SessionUsage } from 'claude-code'
+import type { EngineInterface, On, SessionPromptCache, SessionUsage, TurnUsage } from 'claude-code'
 
-import type { Cache, Limit, Meter } from '../types'
+import type { Cache, Limit, Meter, Tokens } from '../types'
 import { countTurn, registerCharts, short, toggleCharts } from './charts'
+import { EMPTY } from './empty'
+import { contextTone, pills, quotaTone, WINDOWS } from './pills'
 
-const EMPTY: Meter = {
-  startedAt: null,
-  costUsd: null,
-  tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  turns: 0,
-  busyMs: 0,
-  contextPercent: null,
-  limits: [],
-  cache: null,
-  running: {},
-  done: 0,
-  commands: [],
-  levelPath: null,
-  boardPath: null,
-  hasCheck: false,
-  memoryConfig: null,
-  details: false,
-  agentsOpen: false,
-}
 const meter = atom({ plugin: 'jstack', key: 'meter' } as const, EMPTY)
 const LEVELS = ['off', 'lite', 'full', 'ultra']
 const PONYTAIL = 'ponytail:ponytail'
@@ -31,7 +14,6 @@ const COMMANDS = [
   { value: 'review', label: 'Review', command: 'code-review' },
   { value: 'remember', label: 'Remember', command: 'remember:remember' },
 ]
-const QUOTA: Record<string, string> = { five_hour: '5h quota', seven_day: '7d quota' }
 
 function elapsed(ms: number): string {
   const s = Math.round(ms / 1000)
@@ -40,12 +22,20 @@ function elapsed(ms: number): string {
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
 }
 // Only the five-hour window always resets within a day, so any other one needs its date
-function resetText(l: Limit): string | undefined {
+function resetAt(l: Limit): string | undefined {
   const d = new Date(l.resetsAt ?? NaN)
   if (Number.isNaN(d.getTime())) return undefined
   const h = d.getHours()
   const time = `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
-  return l.kind === 'five_hour' ? `resets ${time}` : `resets ${d.toDateString().slice(0, 10)}, ${time}`
+  return l.kind === 'five_hour' ? time : `${d.toDateString().slice(0, 10)}, ${time}`
+}
+// Whole hours from a day up, as the pill shows them, so a weekly window does not redraw an idle band every minute
+function toLimit(l: SessionUsage['rateLimits'][number], { now, hasPills }: Reading): Limit {
+  const window = WINDOWS[l.kind]?.minutes ?? 0
+  const m = Math.ceil((Date.parse(l.resetsAt ?? '') - now) / 60_000)
+  // Only the pills count down. The spare minute is for a clock behind the server's
+  if (!hasPills || !(m > 0 && m <= window + 1)) return { ...l, minutesLeft: null }
+  return { ...l, minutesLeft: m < 1440 ? Math.min(m, window) : Math.floor(m / 60) * 60 }
 }
 function toCache(c: SessionPromptCache | undefined, now: number): Cache | null {
   // An expired cache still has its expiresAt; without one nothing was cached, as with caching turned off
@@ -57,7 +47,9 @@ function cacheText(c: Cache): string {
   if (c.minutesLeft > 0) return `cache ${c.minutesLeft}m`
   return c.recacheTokens === null ? 'cache cold' : `cache cold · ${short(c.recacheTokens)} to re-cache`
 }
-function withUsage(prev: Meter, usage: SessionUsage, now: number): Meter {
+type Reading = { usage: SessionUsage; now: number; hasPills: boolean }
+function withUsage(prev: Meter, r: Reading): Meter {
+  const { usage, now } = r
   // Only a change from a known value restarts: the first reading must not drop agents spawned before it
   const restarted = prev.startedAt !== null && usage.startedAt !== prev.startedAt
   const m = restarted ? { ...prev, tokens: EMPTY.tokens, turns: 0, busyMs: 0, running: {}, done: 0 } : prev
@@ -67,14 +59,15 @@ function withUsage(prev: Meter, usage: SessionUsage, now: number): Meter {
     costUsd: usage.cost?.usd ?? m.costUsd,
     // Absent from a compaction to the next reply: the old fill would be wrong by then
     contextPercent: usage.context.percent ?? null,
-    limits: usage.rateLimits,
+    // The engine keeps the last response's windows, so an idle session still holds one that has reset since
+    limits: usage.rateLimits.filter(l => !(Date.parse(l.resetsAt ?? '') <= now)).map(l => toLimit(l, r)),
     cache: toCache(usage.promptCache, now),
   }
 }
-async function readUsage($: EngineInterface): Promise<{ usage: SessionUsage; now: number } | null> {
+async function readUsage($: EngineInterface): Promise<Reading | null> {
   try {
-    const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
-    return { usage, now }
+    const [usage, now, surfaces] = await Promise.all([$.session.usage(), $.clock.now(), $.session.surfaces()])
+    return { usage, now, hasPills: surfaces.includes('desktop') }
   } catch {
     return null
   }
@@ -83,7 +76,7 @@ async function refresh($: EngineInterface): Promise<void> {
   const m = await read($, meter)
   const r = await readUsage($)
   if (!r) return
-  const apply = (prev: Meter) => withUsage(prev, r.usage, r.now)
+  const apply = (prev: Meter) => withUsage(prev, r)
   // A write redraws the band, and a draw may probe Hindsight, so only a changed figure is written
   if (JSON.stringify(apply(m)) === JSON.stringify(m)) return
   // A /clear during the read has reset startedAt, and this reading is of the session before it
@@ -95,7 +88,6 @@ export function watchUsage($: EngineInterface): void {
 }
 // `claude-opus-5-5`, `us.anthropic.claude-opus-5-5-v1` and the alias `opus` all read as `opus`
 const family = (model: string) => model.replace(/^.*?claude-/, '').split('-')[0]!
-const contextColor = (percent: number) => (percent >= 85 ? 'error' : percent >= 60 ? 'warning' : 'success')
 async function toggle($: EngineInterface, key: 'details' | 'agentsOpen'): Promise<void> {
   const m = await update($, meter, prev => ({ ...prev, [key]: !prev[key] }))
   await $.store.set(key, m[key])
@@ -278,27 +270,50 @@ export async function syncMeter($: EngineInterface, reset: boolean): Promise<voi
   if (!reset) await refresh($).catch(() => undefined)
 }
 
+const plus = (t: Tokens, u: TurnUsage): Tokens => ({
+  input: t.input + u.input_tokens,
+  output: t.output + u.output_tokens,
+  cacheRead: t.cacheRead + u.cache_read_input_tokens,
+  cacheWrite: t.cacheWrite + u.cache_creation_input_tokens,
+})
+// Per request, so the figures move during a turn. The usage is read with it: a restarted count is cleared before the request is added
+async function countTokens($: EngineInterface, u: TurnUsage): Promise<void> {
+  const { startedAt } = await read($, meter)
+  const r = await readUsage($)
+  await update($, meter, prev => {
+    // As in refresh: a /clear during the read, so the request and the reading are of the session before it
+    if (startedAt !== null && prev.startedAt !== startedAt) return prev
+    const m = r ? withUsage(prev, r) : prev
+    return { ...m, tokens: plus(m.tokens, u) }
+  })
+}
+// Turns whose requests were counted one by one
+const counted = new Set<string>()
+
 export function registerMeter(on: On): void {
   registerCharts(on)
+  on('turn.step', async function* ($, e, next) {
+    const r = yield* next(e)
+    if (r.usage) {
+      counted.add(e.turnId)
+      await countTokens($, r.usage).catch(() => undefined)
+    }
+    return r
+  })
+
   on('turn.complete', async ($, e, next) => {
     const r = e.agentId === undefined ? await readUsage($) : null
+    // The engine hides the requests of a command that this mod's own menu ran as a fork, so its end brings them all
+    const missed = counted.delete(e.turnId) ? undefined : e.usage
     await update($, meter, prev => {
-      const m = r ? withUsage(prev, r.usage, r.now) : prev
-      const u = e.usage
-      const tokens = u
-        ? {
-            input: m.tokens.input + u.input_tokens,
-            output: m.tokens.output + u.output_tokens,
-            cacheRead: m.tokens.cacheRead + u.cache_read_input_tokens,
-            cacheWrite: m.tokens.cacheWrite + u.cache_creation_input_tokens,
-          }
-        : m.tokens
+      const now = r ? withUsage(prev, r) : prev
+      const m = missed ? { ...now, tokens: plus(now.tokens, missed) } : now
       if (e.agentId !== undefined) {
-        if (!(e.agentId in m.running)) return { ...m, tokens }
+        if (!(e.agentId in m.running)) return m
         const { [e.agentId]: _, ...running } = m.running
-        return { ...m, tokens, running, done: m.done + 1 }
+        return { ...m, running, done: m.done + 1 }
       }
-      return { ...m, tokens, turns: m.turns + 1, busyMs: m.busyMs + e.durationMs }
+      return { ...m, turns: m.turns + 1, busyMs: m.busyMs + e.durationMs }
     })
     await countTurn($, e.usage, r?.usage ?? null)
     return next(e)
@@ -319,19 +334,26 @@ export function registerMeter(on: On): void {
     const [active, hindsight, below] = await Promise.all([ponytail && m.levelPath ? readLevel($, m.levelPath) : null, m.memoryConfig ? readMemory($, m.memoryConfig) : null, next(e)])
     const memory = m.memoryConfig ? await memoryState($, next.signal, hindsight) : null
     const { Box, Text, Button, Select } = $.ui.resolve(e)
-    const tiles: { key: string; label: string; value: string; sub?: string; color?: 'error' | 'warning'; isDim?: boolean }[] = [
-      { key: 'cost', label: 'cost', value: m.costUsd === null ? 'n/a' : `$${m.costUsd.toFixed(2)}`, isDim: m.costUsd === null },
-      { key: 'tokens', label: 'tokens', value: `${short(m.tokens.input + m.tokens.cacheWrite)} in · ${short(m.tokens.output)} out`, sub: `${short(m.tokens.cacheRead)} cached` },
+    // Only Desktop is known to draw the pills well, so every other surface keeps the figures as text
+    const Svg = e.surface === 'desktop' ? $.ui.resolve(e).Svg : null
+    type Tile = { key: string; label: string; value: string; sub?: string; color?: 'error' | 'warning'; isDim?: boolean }
+    const activity: Tile[] = [
       { key: 'turns', label: 'turns', value: `${m.turns}` },
       { key: 'time', label: 'agent time', value: elapsed(m.busyMs) },
-      ...m.limits.map(l => ({
-        key: `limit-${l.kind}`,
-        label: QUOTA[l.kind] ?? l.kind,
-        value: `${l.percentUsed}%`,
-        sub: resetText(l),
-        color: l.percentUsed >= 95 ? ('error' as const) : l.percentUsed >= 80 ? ('warning' as const) : undefined,
-      })),
     ]
+    const quota = (l: Limit) => `${WINDOWS[l.kind]?.label ?? l.kind} quota`
+    // The pills carry the other figures, so More adds what they leave out
+    const tiles: Tile[] = Svg
+      ? [...activity, ...m.limits.flatMap(l => { const at = resetAt(l); return at ? [{ key: `limit-${l.kind}`, label: `${quota(l)} resets`, value: at }] : [] })]
+      : [
+          { key: 'cost', label: 'cost', value: m.costUsd === null ? 'n/a' : `$${m.costUsd.toFixed(2)}`, isDim: m.costUsd === null },
+          { key: 'tokens', label: 'tokens', value: `${short(m.tokens.input + m.tokens.cacheWrite)} in · ${short(m.tokens.output)} out`, sub: `${short(m.tokens.cacheRead)} cached` },
+          ...activity,
+          ...m.limits.map((l): Tile => {
+            const tone = quotaTone(l.percentUsed), at = resetAt(l)
+            return { key: `limit-${l.kind}`, label: quota(l), value: `${l.percentUsed}%`, sub: at && `resets ${at}`, color: tone === 'success' ? undefined : tone }
+          }),
+        ]
     const { boardPath, memoryConfig } = m
     const actions = [
       ...COMMANDS.filter(c => m.commands.includes(c.command)).map(c => ({ value: c.value, label: c.label, run: () => $.command.run({ command: c.command }) })),
@@ -342,13 +364,18 @@ export function registerMeter(on: On): void {
     return (
       // The engine's own tree (`below`) refuses to sit under a Box with `width`, so the root has none
       <Box flexDirection="column">
+        {Svg ? (
+          <Box key="pills" flexDirection="row" flexWrap="wrap" gap="xs">
+            {pills(m).map(p => <Svg key={p.key} source={p.source} alt={p.alt} />)}
+          </Box>
+        ) : null}
         <Box key="controls" flexDirection="row" flexWrap="wrap" columnGap={2}>
-          {m.contextPercent === null ? (
+          {Svg ? null : m.contextPercent === null ? (
             <Text key="context" dimColor>context n/a</Text>
           ) : (
-            <Text key="context" tabular color={contextColor(m.contextPercent)}>{`context ${Math.round(m.contextPercent)}%`}</Text>
+            <Text key="context" tabular color={contextTone(m.contextPercent)}>{`context ${Math.round(m.contextPercent)}%`}</Text>
           )}
-          {m.cache ? (
+          {m.cache && !Svg ? (
             <Text key="cache" tabular color={m.cache.isLow ? 'warning' : undefined} dimColor={!m.cache.isLow}>{cacheText(m.cache)}</Text>
           ) : null}
           {ponytail ? (

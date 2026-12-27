@@ -1,18 +1,20 @@
 diff --git a/hooks/charts.tsx b/hooks/charts.tsx
 new file mode 100644
-index 0000000..2eff1aa
+index 0000000..4fed73d
 --- /dev/null
 +++ b/hooks/charts.tsx
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,127 @@
 +import { atom, read, update } from 'claude-code'
 +import type { EngineInterface, On, SessionUsage, TurnUsage } from 'claude-code'
 +
 +import type { Charts } from '../types'
++import { EMPTY } from './empty'
 +
 +const PANE = 'jstack-charts'
 +const TURNS = 40
 +const NONE: Charts = { turns: [], context: null, models: {} }
 +const charts = atom({ plugin: 'jstack', key: 'charts' } as const, NONE, { shape: 'charts-1' })
++const meter = atom({ plugin: 'jstack', key: 'meter' } as const, EMPTY)
 +
 +export const short = (n: number) => (n < 1000 ? `${n}` : n < 1e6 ? `${(n / 1e3).toFixed(1)}k` : `${(n / 1e6).toFixed(1)}M`)
 +const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
@@ -54,6 +56,9 @@ index 0000000..2eff1aa
 +}
 +
 +const W = 560
++// Given to the Svg too: without one, Desktop fits an interactive drawing into 150 px
++const CONTEXT_H = 212
++const modelsHeight = (rows: number) => 48 + rows * 28
 +// The drawing has its own surface, so its inks stay readable when the app's theme and the system's differ
 +const svg = (h: number, body: string) =>
 +  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${h}" width="${W}" height="${h}" font-family="system-ui, sans-serif" font-size="12"><style>
@@ -79,7 +84,7 @@ index 0000000..2eff1aa
 +  const hits = turns.map((p, i) => `<rect class="h" x="${left + slot * i}" y="${top}" width="${slot}" height="${base - top}"><title>${i === last ? 'Latest turn' : last - i === 1 ? '1 turn ago' : `${last - i} turns ago`}: ${p}%</title></rect>`)
 +  // Under the last bar, which is far from the right edge early in a session; `older` needs room beside it
 +  const ends = `${turns.length < 4 ? '' : `<text class="m" x="${left}" y="203">older</text>`}<text class="m" x="${Math.max(left + 60, left + slot * turns.length)}" y="203" text-anchor="end">latest turn</text>`
-+  return svg(212, [...grid, ...bars, limit, now, ...hits, ends].join(''))
++  return svg(CONTEXT_H, [...grid, ...bars, limit, now, ...hits, ends].join(''))
 +}
 +type Row = [name: string, fresh: number, output: number, cached: number]
 +const HEADS = ['New input', 'Output', 'Cached input']
@@ -95,12 +100,15 @@ index 0000000..2eff1aa
 +    }).join('')}`
 +  })
 +  const names = rows.map((r, i) => `<text class="t" x="16" y="${49 + i * 28}">${esc(r[0].replace(/-\d{8}$/, '').slice(0, 16))}</text>`)
-+  return svg(48 + rows.length * 28, [...cells, ...names].join(''))
++  return svg(modelsHeight(rows.length), [...cells, ...names].join(''))
 +}
 +
 +export function registerCharts(on: On): void {
 +  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-+    const { turns, context, models } = await read($, charts)
++    const { turns: finished, context, models } = await read($, charts)
++    // Until a turn has ended with a reading, the band's own stands in
++    const early = finished.length === 0 ? (await read($, meter)).contextPercent : null
++    const turns = early === null ? finished : [early]
 +    const { Box, Text } = $.ui.resolve(e)
 +    // The terminal has no Svg, so it gets the same figures as text
 +    const Svg = e.surface === 'desktop' ? $.ui.resolve(e).Svg : null
@@ -108,34 +116,31 @@ index 0000000..2eff1aa
 +      .map(([model, t]): Row => [nameOf(model), t.fresh, t.output, t.cached])
 +      .sort((a, b) => b[1] + b[2] + b[3] - a[1] - a[2] - a[3])
 +    if (turns.length === 0 && rows.length === 0) return <Text dimColor>The charts start when a turn ends.</Text>
-+    const now = turns.length === 0 ? 'No reading yet' : `${turns.at(-1)}% full at the last turn${context ? `: ${short(context.tokens)} of ${short(context.window)} tokens` : ''}`
++    const now = early !== null ? `${early}% full so far` : turns.length === 0 ? 'No reading yet' : `${turns.at(-1)}% full at the last turn${context ? `: ${short(context.tokens)} of ${short(context.window)} tokens` : ''}`
 +    const lines = rows.map(([name, fresh, output, cached]) => `${name}: ${short(fresh)} new, ${short(output)} out, ${short(cached)} cached`)
 +    return (
 +      <Box flexDirection="column">
 +        <Text weight="semibold">Context at the end of each turn</Text>
 +        <Text dimColor>{now}</Text>
-+        {turns.length === 0 ? null : Svg ? <Svg key="context" source={contextChart(turns)} alt={`Context per turn, oldest first: ${turns.map(p => `${p}%`).join(', ')}`} isInteractive /> : <Text>{turns.map(p => `${p}%`).join(' ')}</Text>}
++        {turns.length === 0 ? null : Svg ? <Svg key="context" height={CONTEXT_H} source={contextChart(turns)} alt={`Context per turn, oldest first: ${turns.map(p => `${p}%`).join(', ')}`} isInteractive /> : <Text>{turns.map(p => `${p}%`).join(' ')}</Text>}
 +        {rows.length > 0 ? <Text> </Text> : null}
 +        {rows.length > 0 ? <Text weight="semibold">Tokens by model, subagents included</Text> : null}
 +        {Svg && rows.length > 0 ? <Text dimColor>Each column has its own scale</Text> : null}
-+        {Svg && rows.length > 0 ? <Svg key="models" source={modelChart(rows)} alt={lines.join('; ')} isInteractive /> : lines.map(l => <Text key={l}>{l}</Text>)}
++        {Svg && rows.length > 0 ? <Svg key="models" height={modelsHeight(rows.length)} source={modelChart(rows)} alt={lines.join('; ')} isInteractive /> : lines.map(l => <Text key={l}>{l}</Text>)}
 +      </Box>
 +    )
 +  })
 +}
-diff --git a/hooks/meter.tsx b/hooks/meter.tsx
+diff --git a/hooks/empty.ts b/hooks/empty.ts
 new file mode 100644
-index 0000000..285454b
+index 0000000..55b828c
 --- /dev/null
-+++ b/hooks/meter.tsx
-@@ -0,0 +1,400 @@
-+import { atom, read, update } from 'claude-code'
-+import type { EngineInterface, On, SessionPromptCache, SessionUsage } from 'claude-code'
++++ b/hooks/empty.ts
+@@ -0,0 +1,22 @@
++import type { Meter } from '../types'
 +
-+import type { Cache, Limit, Meter } from '../types'
-+import { countTurn, registerCharts, short, toggleCharts } from './charts'
-+
-+const EMPTY: Meter = {
++// The meter before its first reading, for each file that reads it: the engine wants an atom declared where it is read
++export const EMPTY: Meter = {
 +  startedAt: null,
 +  costUsd: null,
 +  tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -154,6 +159,20 @@ index 0000000..285454b
 +  details: false,
 +  agentsOpen: false,
 +}
+diff --git a/hooks/meter.tsx b/hooks/meter.tsx
+new file mode 100644
+index 0000000..a62a9a0
+--- /dev/null
++++ b/hooks/meter.tsx
+@@ -0,0 +1,427 @@
++import { atom, read, update } from 'claude-code'
++import type { EngineInterface, On, SessionPromptCache, SessionUsage, TurnUsage } from 'claude-code'
++
++import type { Cache, Limit, Meter, Tokens } from '../types'
++import { countTurn, registerCharts, short, toggleCharts } from './charts'
++import { EMPTY } from './empty'
++import { contextTone, pills, quotaTone, WINDOWS } from './pills'
++
 +const meter = atom({ plugin: 'jstack', key: 'meter' } as const, EMPTY)
 +const LEVELS = ['off', 'lite', 'full', 'ultra']
 +const PONYTAIL = 'ponytail:ponytail'
@@ -162,7 +181,6 @@ index 0000000..285454b
 +  { value: 'review', label: 'Review', command: 'code-review' },
 +  { value: 'remember', label: 'Remember', command: 'remember:remember' },
 +]
-+const QUOTA: Record<string, string> = { five_hour: '5h quota', seven_day: '7d quota' }
 +
 +function elapsed(ms: number): string {
 +  const s = Math.round(ms / 1000)
@@ -171,12 +189,20 @@ index 0000000..285454b
 +  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
 +}
 +// Only the five-hour window always resets within a day, so any other one needs its date
-+function resetText(l: Limit): string | undefined {
++function resetAt(l: Limit): string | undefined {
 +  const d = new Date(l.resetsAt ?? NaN)
 +  if (Number.isNaN(d.getTime())) return undefined
 +  const h = d.getHours()
 +  const time = `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
-+  return l.kind === 'five_hour' ? `resets ${time}` : `resets ${d.toDateString().slice(0, 10)}, ${time}`
++  return l.kind === 'five_hour' ? time : `${d.toDateString().slice(0, 10)}, ${time}`
++}
++// Whole hours from a day up, as the pill shows them, so a weekly window does not redraw an idle band every minute
++function toLimit(l: SessionUsage['rateLimits'][number], { now, hasPills }: Reading): Limit {
++  const window = WINDOWS[l.kind]?.minutes ?? 0
++  const m = Math.ceil((Date.parse(l.resetsAt ?? '') - now) / 60_000)
++  // Only the pills count down. The spare minute is for a clock behind the server's
++  if (!hasPills || !(m > 0 && m <= window + 1)) return { ...l, minutesLeft: null }
++  return { ...l, minutesLeft: m < 1440 ? Math.min(m, window) : Math.floor(m / 60) * 60 }
 +}
 +function toCache(c: SessionPromptCache | undefined, now: number): Cache | null {
 +  // An expired cache still has its expiresAt; without one nothing was cached, as with caching turned off
@@ -188,7 +214,9 @@ index 0000000..285454b
 +  if (c.minutesLeft > 0) return `cache ${c.minutesLeft}m`
 +  return c.recacheTokens === null ? 'cache cold' : `cache cold · ${short(c.recacheTokens)} to re-cache`
 +}
-+function withUsage(prev: Meter, usage: SessionUsage, now: number): Meter {
++type Reading = { usage: SessionUsage; now: number; hasPills: boolean }
++function withUsage(prev: Meter, r: Reading): Meter {
++  const { usage, now } = r
 +  // Only a change from a known value restarts: the first reading must not drop agents spawned before it
 +  const restarted = prev.startedAt !== null && usage.startedAt !== prev.startedAt
 +  const m = restarted ? { ...prev, tokens: EMPTY.tokens, turns: 0, busyMs: 0, running: {}, done: 0 } : prev
@@ -198,14 +226,15 @@ index 0000000..285454b
 +    costUsd: usage.cost?.usd ?? m.costUsd,
 +    // Absent from a compaction to the next reply: the old fill would be wrong by then
 +    contextPercent: usage.context.percent ?? null,
-+    limits: usage.rateLimits,
++    // The engine keeps the last response's windows, so an idle session still holds one that has reset since
++    limits: usage.rateLimits.filter(l => !(Date.parse(l.resetsAt ?? '') <= now)).map(l => toLimit(l, r)),
 +    cache: toCache(usage.promptCache, now),
 +  }
 +}
-+async function readUsage($: EngineInterface): Promise<{ usage: SessionUsage; now: number } | null> {
++async function readUsage($: EngineInterface): Promise<Reading | null> {
 +  try {
-+    const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
-+    return { usage, now }
++    const [usage, now, surfaces] = await Promise.all([$.session.usage(), $.clock.now(), $.session.surfaces()])
++    return { usage, now, hasPills: surfaces.includes('desktop') }
 +  } catch {
 +    return null
 +  }
@@ -214,7 +243,7 @@ index 0000000..285454b
 +  const m = await read($, meter)
 +  const r = await readUsage($)
 +  if (!r) return
-+  const apply = (prev: Meter) => withUsage(prev, r.usage, r.now)
++  const apply = (prev: Meter) => withUsage(prev, r)
 +  // A write redraws the band, and a draw may probe Hindsight, so only a changed figure is written
 +  if (JSON.stringify(apply(m)) === JSON.stringify(m)) return
 +  // A /clear during the read has reset startedAt, and this reading is of the session before it
@@ -226,7 +255,6 @@ index 0000000..285454b
 +}
 +// `claude-opus-5-5`, `us.anthropic.claude-opus-5-5-v1` and the alias `opus` all read as `opus`
 +const family = (model: string) => model.replace(/^.*?claude-/, '').split('-')[0]!
-+const contextColor = (percent: number) => (percent >= 85 ? 'error' : percent >= 60 ? 'warning' : 'success')
 +async function toggle($: EngineInterface, key: 'details' | 'agentsOpen'): Promise<void> {
 +  const m = await update($, meter, prev => ({ ...prev, [key]: !prev[key] }))
 +  await $.store.set(key, m[key])
@@ -409,27 +437,50 @@ index 0000000..285454b
 +  if (!reset) await refresh($).catch(() => undefined)
 +}
 +
++const plus = (t: Tokens, u: TurnUsage): Tokens => ({
++  input: t.input + u.input_tokens,
++  output: t.output + u.output_tokens,
++  cacheRead: t.cacheRead + u.cache_read_input_tokens,
++  cacheWrite: t.cacheWrite + u.cache_creation_input_tokens,
++})
++// Per request, so the figures move during a turn. The usage is read with it: a restarted count is cleared before the request is added
++async function countTokens($: EngineInterface, u: TurnUsage): Promise<void> {
++  const { startedAt } = await read($, meter)
++  const r = await readUsage($)
++  await update($, meter, prev => {
++    // As in refresh: a /clear during the read, so the request and the reading are of the session before it
++    if (startedAt !== null && prev.startedAt !== startedAt) return prev
++    const m = r ? withUsage(prev, r) : prev
++    return { ...m, tokens: plus(m.tokens, u) }
++  })
++}
++// Turns whose requests were counted one by one
++const counted = new Set<string>()
++
 +export function registerMeter(on: On): void {
 +  registerCharts(on)
++  on('turn.step', async function* ($, e, next) {
++    const r = yield* next(e)
++    if (r.usage) {
++      counted.add(e.turnId)
++      await countTokens($, r.usage).catch(() => undefined)
++    }
++    return r
++  })
++
 +  on('turn.complete', async ($, e, next) => {
 +    const r = e.agentId === undefined ? await readUsage($) : null
++    // The engine hides the requests of a command that this mod's own menu ran as a fork, so its end brings them all
++    const missed = counted.delete(e.turnId) ? undefined : e.usage
 +    await update($, meter, prev => {
-+      const m = r ? withUsage(prev, r.usage, r.now) : prev
-+      const u = e.usage
-+      const tokens = u
-+        ? {
-+            input: m.tokens.input + u.input_tokens,
-+            output: m.tokens.output + u.output_tokens,
-+            cacheRead: m.tokens.cacheRead + u.cache_read_input_tokens,
-+            cacheWrite: m.tokens.cacheWrite + u.cache_creation_input_tokens,
-+          }
-+        : m.tokens
++      const now = r ? withUsage(prev, r) : prev
++      const m = missed ? { ...now, tokens: plus(now.tokens, missed) } : now
 +      if (e.agentId !== undefined) {
-+        if (!(e.agentId in m.running)) return { ...m, tokens }
++        if (!(e.agentId in m.running)) return m
 +        const { [e.agentId]: _, ...running } = m.running
-+        return { ...m, tokens, running, done: m.done + 1 }
++        return { ...m, running, done: m.done + 1 }
 +      }
-+      return { ...m, tokens, turns: m.turns + 1, busyMs: m.busyMs + e.durationMs }
++      return { ...m, turns: m.turns + 1, busyMs: m.busyMs + e.durationMs }
 +    })
 +    await countTurn($, e.usage, r?.usage ?? null)
 +    return next(e)
@@ -450,19 +501,26 @@ index 0000000..285454b
 +    const [active, hindsight, below] = await Promise.all([ponytail && m.levelPath ? readLevel($, m.levelPath) : null, m.memoryConfig ? readMemory($, m.memoryConfig) : null, next(e)])
 +    const memory = m.memoryConfig ? await memoryState($, next.signal, hindsight) : null
 +    const { Box, Text, Button, Select } = $.ui.resolve(e)
-+    const tiles: { key: string; label: string; value: string; sub?: string; color?: 'error' | 'warning'; isDim?: boolean }[] = [
-+      { key: 'cost', label: 'cost', value: m.costUsd === null ? 'n/a' : `$${m.costUsd.toFixed(2)}`, isDim: m.costUsd === null },
-+      { key: 'tokens', label: 'tokens', value: `${short(m.tokens.input + m.tokens.cacheWrite)} in · ${short(m.tokens.output)} out`, sub: `${short(m.tokens.cacheRead)} cached` },
++    // Only Desktop is known to draw the pills well, so every other surface keeps the figures as text
++    const Svg = e.surface === 'desktop' ? $.ui.resolve(e).Svg : null
++    type Tile = { key: string; label: string; value: string; sub?: string; color?: 'error' | 'warning'; isDim?: boolean }
++    const activity: Tile[] = [
 +      { key: 'turns', label: 'turns', value: `${m.turns}` },
 +      { key: 'time', label: 'agent time', value: elapsed(m.busyMs) },
-+      ...m.limits.map(l => ({
-+        key: `limit-${l.kind}`,
-+        label: QUOTA[l.kind] ?? l.kind,
-+        value: `${l.percentUsed}%`,
-+        sub: resetText(l),
-+        color: l.percentUsed >= 95 ? ('error' as const) : l.percentUsed >= 80 ? ('warning' as const) : undefined,
-+      })),
 +    ]
++    const quota = (l: Limit) => `${WINDOWS[l.kind]?.label ?? l.kind} quota`
++    // The pills carry the other figures, so More adds what they leave out
++    const tiles: Tile[] = Svg
++      ? [...activity, ...m.limits.flatMap(l => { const at = resetAt(l); return at ? [{ key: `limit-${l.kind}`, label: `${quota(l)} resets`, value: at }] : [] })]
++      : [
++          { key: 'cost', label: 'cost', value: m.costUsd === null ? 'n/a' : `$${m.costUsd.toFixed(2)}`, isDim: m.costUsd === null },
++          { key: 'tokens', label: 'tokens', value: `${short(m.tokens.input + m.tokens.cacheWrite)} in · ${short(m.tokens.output)} out`, sub: `${short(m.tokens.cacheRead)} cached` },
++          ...activity,
++          ...m.limits.map((l): Tile => {
++            const tone = quotaTone(l.percentUsed), at = resetAt(l)
++            return { key: `limit-${l.kind}`, label: quota(l), value: `${l.percentUsed}%`, sub: at && `resets ${at}`, color: tone === 'success' ? undefined : tone }
++          }),
++        ]
 +    const { boardPath, memoryConfig } = m
 +    const actions = [
 +      ...COMMANDS.filter(c => m.commands.includes(c.command)).map(c => ({ value: c.value, label: c.label, run: () => $.command.run({ command: c.command }) })),
@@ -473,13 +531,18 @@ index 0000000..285454b
 +    return (
 +      // The engine's own tree (`below`) refuses to sit under a Box with `width`, so the root has none
 +      <Box flexDirection="column">
++        {Svg ? (
++          <Box key="pills" flexDirection="row" flexWrap="wrap" gap="xs">
++            {pills(m).map(p => <Svg key={p.key} source={p.source} alt={p.alt} />)}
++          </Box>
++        ) : null}
 +        <Box key="controls" flexDirection="row" flexWrap="wrap" columnGap={2}>
-+          {m.contextPercent === null ? (
++          {Svg ? null : m.contextPercent === null ? (
 +            <Text key="context" dimColor>context n/a</Text>
 +          ) : (
-+            <Text key="context" tabular color={contextColor(m.contextPercent)}>{`context ${Math.round(m.contextPercent)}%`}</Text>
++            <Text key="context" tabular color={contextTone(m.contextPercent)}>{`context ${Math.round(m.contextPercent)}%`}</Text>
 +          )}
-+          {m.cache ? (
++          {m.cache && !Svg ? (
 +            <Text key="cache" tabular color={m.cache.isLow ? 'warning' : undefined} dimColor={!m.cache.isLow}>{cacheText(m.cache)}</Text>
 +          ) : null}
 +          {ponytail ? (
@@ -528,6 +591,115 @@ index 0000000..285454b
 +      </Box>
 +    )
 +  }).catch(($, e, next) => next(e))
++}
+diff --git a/hooks/pills.ts b/hooks/pills.ts
+new file mode 100644
+index 0000000..1d596ba
+--- /dev/null
++++ b/hooks/pills.ts
+@@ -0,0 +1,103 @@
++import type { Meter } from '../types'
++import { short } from './charts'
++
++// Drawn as SVG, since a Box's fill has square corners and no icon. One drawing per pill, so the row wraps between them
++export type Pill = { key: string; source: string; alt: string }
++type Tone = 'success' | 'warning' | 'error'
++type Part = { icon: string } | { dim: string } | { bold: string; isLow?: boolean } | { bar: number; tone: Tone; mark?: number } | { rule: true }
++
++export const contextTone = (percent: number): Tone => (percent >= 85 ? 'error' : percent >= 60 ? 'warning' : 'success')
++export const quotaTone = (percent: number): Tone => (percent >= 95 ? 'error' : percent >= 80 ? 'warning' : 'success')
++// The quota windows of a known length. Any other, such as a gateway's spend_limit, has only its percentage
++export const WINDOWS: Record<string, { label: string; minutes: number }> = { five_hour: { label: '5h', minutes: 300 }, seven_day: { label: '7d', minutes: 10_080 } }
++
++// light fill, dark fill, light icon, dark icon
++const TINT = {
++  teal: ['#d3e2dd', '#24403a', '#2f7d6b', '#74c7b2'],
++  violet: ['#dcd7ea', '#37304f', '#6a4fc0', '#b3a0f0'],
++  rose: ['#e8d6d0', '#4a302a', '#b4503a', '#ee9a85'],
++  green: ['#d5e1d2', '#2b4129', '#48853f', '#8fcf85'],
++  blue: ['#d3d8ed', '#2a3557', '#4059b8', '#93a9f2'],
++  sand: ['#e4ddc9', '#453b22', '#94731c', '#dcb95c'],
++} as const
++const ICON = {
++  gauge: '<path d="M2.5 11.5a6 6 0 1 1 11 0M8 9.5l2.6-3.2"/>',
++  bolt: '<path d="M8.8 2 3.8 9h3.7l-.6 5 5.3-7.2H8.3z"/>',
++  week: '<rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.8h11M5.5 2v2.6M10.5 2v2.6"/>',
++  up: '<path d="M8 10V2.5M5 5.2l3-2.9 3 2.9M2.5 10v2.2q0 1.3 1.3 1.3h8.4q1.3 0 1.3-1.3V10"/>',
++  down: '<path d="M8 2.5V10M5 7.3l3 2.9 3-2.9M2.5 10v2.2q0 1.3 1.3 1.3h8.4q1.3 0 1.3-1.3V10"/>',
++  layers: '<path d="m8 2.2 5.8 3L8 8.2l-5.8-3zM2.2 8 8 11l5.8-3M2.2 10.8l5.8 3 5.8-3"/>',
++  coin: '<circle cx="8" cy="8" r="5.8"/><path d="M10 6.2q-.4-1-2-1-1.900 0-1.900 1.300T8 7.900t2 1.400q0 1.400-2 1.400-1.700 0-2.100-1M8 4.200v7.600"/>',
++}
++const H = 26, CH = 7.2, BAR = 44
++const widthOf = (p: Part) => ('icon' in p ? 14 : 'bar' in p ? BAR : 'rule' in p ? 1 : ('dim' in p ? p.dim : p.bold).length * CH)
++
++function pill(key: string, alt: string, tint: keyof typeof TINT, parts: Part[]): Pill {
++  const [fill, darkFill, ink, darkInk] = TINT[tint]
++  let x = 9
++  const body = parts.map(p => {
++    const at = x
++    x += widthOf(p) + 6
++    if ('icon' in p) return `<g class="i" transform="translate(${at} 6) scale(.875)">${p.icon}</g>`
++    if ('rule' in p) return `<rect class="r" x="${at}" y="7" width="1" height="12"/>`
++    if ('bar' in p) {
++      const used = (BAR * Math.min(100, Math.max(0, p.bar))) / 100
++      const mark = p.mark === undefined ? '' : `<rect class="k" x="${(at + (BAR - 2) * p.mark).toFixed(1)}" y="7" width="2" height="12" rx="1"/>`
++      return `<rect class="r" x="${at}" y="10" width="${BAR}" height="6" rx="3"/><rect class="${p.tone}" x="${at}" y="10" width="${used.toFixed(1)}" height="6" rx="${Math.min(3, used / 2).toFixed(1)}"/>${mark}`
++    }
++    const [text, look] = 'dim' in p ? [p.dim, 'd'] : [p.bold, p.isLow ? 'b w' : 'b']
++    // textLength pins the width, so a fallback font cannot run out of the pill
++    return `<text class="${look}" x="${at}" y="17" textLength="${(text.length * CH).toFixed(1)}">${text}</text>`
++  })
++  const w = Math.ceil(x + 3)
++  return {
++    key,
++    alt,
++    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${H}" width="${w}" height="${H}" font-family="ui-monospace, Menlo, monospace" font-size="12"><style>
++.f{fill:${fill}}.i{fill:none;stroke:${ink};stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.d{fill:#4f5754}.b{fill:#171a19;font-weight:700}.w{fill:#8a4b00}.r{fill:#0000002b}.k{fill:#2b302e}.success{fill:#5b9a4c}.warning{fill:#c98a12}.error{fill:#cf4436}
++@media (prefers-color-scheme: dark){.f{fill:${darkFill}}.i{stroke:${darkInk}}.d{fill:#b9c0bd}.b{fill:#f4f6f5}.w{fill:#ffc35c}.r{fill:#ffffff30}.k{fill:#f0f2f1}.success{fill:#7cc46a}.warning{fill:#e8b04a}.error{fill:#f0796c}}
++</style><rect class="f" width="${w}" height="${H}" rx="13"/>${body.join('')}</svg>`,
++  }
++}
++function left(minutes: number): string {
++  const h = Math.floor(minutes / 60)
++  return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${minutes % 60}m` : `${minutes}m`
++}
++
++export function pills(m: Meter): Pill[] {
++  const out: Pill[] = []
++  if (m.contextPercent === null) out.push(pill('context', 'Context not known yet', 'blue', [{ dim: 'ctx n/a' }]))
++  else {
++    const p = Math.round(m.contextPercent)
++    out.push(pill('context', `Context ${p}% full`, 'blue', [{ dim: 'ctx' }, { bar: p, tone: contextTone(m.contextPercent) }, { bold: `${p}%` }]))
++  }
++  if (m.cache) {
++    const { minutesLeft, isLow, recacheTokens } = m.cache
++    const again = recacheTokens === null ? '' : short(recacheTokens)
++    const parts: Part[] = [{ icon: ICON.bolt }, { bold: minutesLeft > 0 ? `${minutesLeft}m` : 'cold', isLow }]
++    if (again) parts.push({ dim: again })
++    out.push(pill('cache', minutesLeft > 0 ? `Prompt cache warm for ${minutesLeft}m` : `Prompt cache cold${again ? `, ${again} tokens to re-cache` : ''}`, 'sand', parts))
++  }
++  for (const l of m.limits) {
++    const window = WINDOWS[l.kind]
++    // The engine's own word goes into markup, so only letters and digits of it do
++    const label = window?.label ?? l.kind.replace(/_limit$/, '').replace(/[^a-z0-9]+/gi, ' ').trim()
++    const p = Math.round(l.percentUsed)
++    const isWeek = l.kind !== 'five_hour'
++    const reset = window && l.minutesLeft !== null ? left(l.minutesLeft) : null
++    // The mark is the part of the window that has passed: a fill beyond it spends the quota faster than it lasts
++    const mark = window && l.minutesLeft !== null ? 1 - l.minutesLeft / window.minutes : undefined
++    const parts: Part[] = [{ icon: isWeek ? ICON.week : ICON.gauge }, { dim: label }, { bar: p, tone: quotaTone(l.percentUsed), mark }, { bold: `${p}%` }]
++    if (reset) parts.push({ rule: true }, { dim: reset })
++    const alt = `${label} quota ${p}% used${mark === undefined ? '' : `, ${Math.round(mark * 100)}% of its time passed, resets in ${reset}`}`
++    out.push(pill(`limit-${l.kind}`, alt, isWeek ? 'violet' : 'teal', parts))
++  }
++  const { input, output, cacheRead, cacheWrite } = m.tokens
++  if (input + output + cacheRead + cacheWrite > 0) {
++    out.push(pill('input', `${short(input + cacheWrite)} tokens in`, 'rose', [{ icon: ICON.up }, { bold: short(input + cacheWrite) }]))
++    out.push(pill('output', `${short(output)} tokens out`, 'green', [{ icon: ICON.down }, { bold: short(output) }]))
++    out.push(pill('cached', `${short(cacheRead)} tokens read from the cache`, 'blue', [{ icon: ICON.layers }, { bold: short(cacheRead) }]))
++  }
++  if (m.costUsd !== null) out.push(pill('cost', `Session cost $${m.costUsd.toFixed(2)}`, 'sand', [{ icon: ICON.coin }, { bold: `$${m.costUsd.toFixed(2)}` }]))
++  return out
 +}
 diff --git a/hooks/register.tsx b/hooks/register.tsx
 index 80335ea..64f8586 100644
@@ -682,10 +854,10 @@ index 38860eb..4521207 100644
  Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
 diff --git a/tests/charts.test.tsx b/tests/charts.test.tsx
 new file mode 100644
-index 0000000..562cd86
+index 0000000..3ceec74
 --- /dev/null
 +++ b/tests/charts.test.tsx
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,176 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf } from 'claude-code'
@@ -699,6 +871,7 @@ index 0000000..562cd86
 +  mock.clock(on)
 +  on('session.id', () => ({ value: 'S1' }))
 +  on('session.start', () => ({ cwd: '/home/u' }))
++  on('session.surfaces', () => ({ value: ['desktop'] }))
 +  on('session.cwd', () => ({ value: '/home/u' }))
 +  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 1_000_000, ...(w.percent === undefined ? {} : { percent: w.percent, tokens: w.percent * 10_000 }) }, rateLimits: [] } }))
 +  on('tool.register', ($, e) => ({ value: { tool: 'mcp__jstack__' + e.name } }))
@@ -749,8 +922,15 @@ index 0000000..562cd86
 +  expect(w.panes).toEqual([])
 +  expect(w.toasts).toEqual(['the charts cannot be shown here'])
 +})
-+test('before a turn ends the panel says when it starts', async ($, on) => {
++test('during the first turn the panel draws the context so far', async ($, on) => {
 +  world(on)
++  await start($)
++  const ui = await pane($, 'desktop')
++  expect(await lines(ui)).toContain('18% full so far')
++  expect((await sources(ui))[0]).toContain('18%')
++})
++test('before any reading the panel says when it starts', async ($, on) => {
++  world(on).percent = undefined
 +  await start($)
 +  expect(await lines(await pane($, 'desktop'))).toEqual([START])
 +})
@@ -840,6 +1020,8 @@ index 0000000..562cd86
 +  expect((await sources(ui)).length).toBe(1)
 +  expect((await lines(ui)).some(l => l.startsWith('Tokens by model'))).toBe(false)
 +  expect((await ui.find({ type: 'Svg' }))?.props.isInteractive).toBe(true)
++  // Without a height Desktop squeezes an interactive drawing into 150 px
++  expect((await ui.find({ type: 'Svg' }))?.props.height).toBe(212)
 +})
 +test('the figures are kept with the conversation, for the last 40 turns', async ($, on) => {
 +  const w = world(on)
@@ -854,10 +1036,10 @@ index 0000000..562cd86
 +})
 diff --git a/tests/meter-band.test.tsx b/tests/meter-band.test.tsx
 new file mode 100644
-index 0000000..4595642
+index 0000000..cd96cc1
 --- /dev/null
 +++ b/tests/meter-band.test.tsx
-@@ -0,0 +1,718 @@
+@@ -0,0 +1,830 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf, SessionUsage } from 'claude-code'
@@ -870,7 +1052,7 @@ index 0000000..4595642
 +  rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-22T15:40:00Z' }, { kind: 'seven_day', percentUsed: 60 }],
 +  cost: { usd: 0.42 },
 +}
-+type World = { commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; whileReading?: () => Promise<void> }
++type World = { surfaces?: ('terminal' | 'desktop')[]; commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; whileReading?: () => Promise<void> }
 +function world(on: On, w: World = {}) {
 +  const ran: unknown[] = []
 +  const toasts: string[] = []
@@ -891,6 +1073,7 @@ index 0000000..4595642
 +  on('session.id', () => ({ value: 'S1' }))
 +  on('tool.register', ($, e) => ({ value: { tool: 'mcp__jstack__' + e.name } }))
 +  on('session.start', () => ({ cwd: '/home/u' }))
++  on('session.surfaces', () => ({ value: w.surfaces ?? ['terminal', 'desktop'] }))
 +  on('session.cwd', () => ({ value: '/home/u' }))
 +  on('classic.SessionStart', () => ({}))
 +  on('command.list', () => ({ value: (w.commands ?? COMMANDS).map(name => ({ name, description: '', source: 'plugin' }) as never) }))
@@ -900,6 +1083,7 @@ index 0000000..4595642
 +  on('fs.exists', ($, e) => ({ value: e.path in files }))
 +  on('agent.spawn', () => ({ ...(spawned.shift() ?? { model: 'opus' }) }))
 +  on('turn.complete', () => ({ text: '' }))
++  on('turn.step', async function* ($, e) { return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: USAGE_1 } as never })
 +  on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } })
 +  const daemon: { down: boolean; whileLocal?: () => Promise<void>; isReplaced?: boolean; whileAsleep?: () => Promise<void> } = { down: w.daemonDown ?? false }
 +  let refusals = w.dashboardRefusals ?? 0
@@ -914,8 +1098,16 @@ index 0000000..4595642
 +
 +const start = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/home/u' })
 +const USAGE_1 = { model: 'claude-opus-5-5', input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 3000, cache_creation_input_tokens: 0 }
-+const turn = ($: Engine, extra: Record<string, unknown> = {}) =>
++// One model request, as the engine streams it
++async function step($: Engine, extra: Record<string, unknown> = {}): Promise<void> {
++  for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-5', messageCount: 1, ...extra } as never)) void _
++}
++const complete = ($: Engine, extra: Record<string, unknown> = {}) =>
 +  $.turn.complete({ answer: '', durationMs: 65000, isAborted: false, reason: 'answer', turnId: 't1', usage: USAGE_1, ...extra } as never)
++async function turn($: Engine, extra: Record<string, unknown> = {}): Promise<void> {
++  await step($, 'agentId' in extra ? { agentId: extra.agentId } : {})
++  await complete($, extra)
++}
 +const spawn = ($: Engine, subagentType = 'Explore') => $.agent.spawn({ subagentType, description: 'look', prompt: 'look', tool_use_id: 'tu', background: true, fork: false, parentModel: 'opus' } as never)
 +const mount = ($: Engine, surface: 'terminal' | 'desktop' = 'terminal', props = BAND) =>
 +  $.ui.mount({ plugin: 'jstack', surface, component: 'AbovePrompt', props })
@@ -939,7 +1131,9 @@ index 0000000..4595642
 +  await turn($)
 +  for (const surface of ['terminal', 'desktop'] as const) {
 +    const ui = await mount($, surface)
-+    expect((await ui.find({ type: 'Text', text: 'context 38%' }))?.props.color).toBe('success')
++    const context = await ui.find({ type: 'Text', text: 'context 38%' })
++    if (surface === 'terminal') expect(context?.props.color).toBe('success')
++    else expect(context).toBeUndefined()
 +    expect(await ui.find({ type: 'Text', text: /^cost/ })).toBeUndefined()
 +    expect((await ui.find({ key: 'level' }))?.props.value).toBe('full')
 +    const options = (await ui.find({ key: 'actions' }))?.props.options as { label: string }[]
@@ -1576,6 +1770,106 @@ index 0000000..4595642
 +    expect(await ui.find({ key: 'actions' })).toBeDefined()
 +    expect((await memoryButton(ui))?.text).toBe('Memory · on')
 +  })
++
++type Drawn = { findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown> }[]> }
++const alts = async (ui: Drawn) => (await ui.findAll({ type: 'Svg' })).map(n => String(n.props.alt))
++const source = async (ui: Drawn, alt: RegExp) => String((await ui.findAll({ type: 'Svg' })).find(n => alt.test(String(n.props.alt)))?.props.source)
++// The mock clock starts at 0, so these windows are 53% and 12% through
++const LIMITS: SessionUsage['rateLimits'] = [{ kind: 'five_hour', percentUsed: 20, resetsAt: new Date(140 * MIN).toISOString() }, { kind: 'seven_day', percentUsed: 82, resetsAt: new Date(148 * 60 * MIN).toISOString() }]
++test('Desktop draws a pill per figure, and the terminal none', async ($, on) => {
++  world(on, { usage: { ...USAGE, rateLimits: LIMITS, promptCache: { isWarm: true, expiresAt: 43 * MIN, ttl: '1h' } } })
++  await start($)
++  await turn($)
++  const ui = await mount($, 'desktop')
++  expect(await alts(ui)).toEqual([
++    'Context 38% full',
++    'Prompt cache warm for 43m',
++    '5h quota 20% used, 53% of its time passed, resets in 2h 20m',
++    '7d quota 82% used, 12% of its time passed, resets in 6d 4h',
++    '1.0k tokens in',
++    '200 tokens out',
++    '3.0k tokens read from the cache',
++    'Session cost $0.42',
++  ])
++  expect(await ui.find({ type: 'Text', text: /^(context|cache)/ })).toBeUndefined()
++  expect(await source(ui, /^5h/)).toContain('class="success"')
++  expect(await source(ui, /^7d/)).toContain('class="warning"')
++  expect(await alts(await mount($, 'terminal'))).toEqual([])
++})
++test('in Desktop More adds only what the pills leave out', async ($, on) => {
++  world(on, { details: true, usage: { ...USAGE, rateLimits: LIMITS } })
++  await start($)
++  await turn($)
++  const ui = await mount($, 'desktop')
++  expect((await tile(ui, 'turns')).text).toEqual(['turns', '1'])
++  expect((await tile(ui, 'time')).text).toEqual(['agent time', '1m 5s'])
++  expect((await tile(ui, 'limit-seven_day')).text[0]).toBe('7d quota resets')
++  for (const gone of ['cost', 'tokens']) expect((await tile(ui, gone)).text).toEqual([])
++})
++test('the pills say what is missing: no context yet, a cold cache, a quota without a reset', async ($, on) => {
++  world(on, { usage: { startedAt: 0, context: { window: 200000 }, rateLimits: [{ kind: 'spend_limit', percentUsed: 97 }], promptCache: { isWarm: false, expiresAt: 0, ttl: '1h', recacheTokens: 219982 } } })
++  await start($)
++  const ui = await mount($, 'desktop')
++  expect(await alts(ui)).toEqual(['Context not known yet', 'Prompt cache cold, 220.0k tokens to re-cache', 'spend quota 97% used'])
++  expect(await source(ui, /^spend/)).toContain('class="error"')
++  expect((await ui.findAll({ type: 'Svg' })).some(n => /NaN|undefined/.test(String(n.props.source)))).toBe(false)
++})
++test('tokens move with each request, a subagent\'s included, and turns only when one ends', async ($, on) => {
++  world(on, { details: true })
++  await start($)
++  const ui = await mount($)
++  await step($)
++  expect((await tile(ui, 'tokens')).text).toEqual(['tokens', '1.0k in · 200 out', '3.0k cached'])
++  await step($, { agentId: 'a1' })
++  await complete($)
++  expect((await tile(ui, 'tokens')).text).toEqual(['tokens', '2.0k in · 400 out', '6.0k cached'])
++  expect((await tile(ui, 'turns')).text).toEqual(['turns', '1'])
++})
++test('an idle band redraws for a weekly countdown once an hour, not once a minute', async ($, on) => {
++  const { clock, draws } = world(on, { usage: { ...USAGE, rateLimits: [LIMITS[1]!] } })
++  await start($)
++  await mount($, 'desktop')
++  await clock.advance(MIN)
++  const settled = draws.count
++  await clock.advance(50 * MIN)
++  expect(draws.count).toBe(settled)
++  await clock.advance(20 * MIN)
++  expect(draws.count).toBe(settled + 1)
++})
++test('an idle terminal does not redraw for a countdown only the pills show', async ($, on) => {
++  const { clock, draws } = world(on, { surfaces: ['terminal'], usage: { ...USAGE, rateLimits: [LIMITS[0]!] } })
++  await start($)
++  await mount($)
++  await clock.advance(MIN)
++  const settled = draws.count
++  await clock.advance(60 * MIN)
++  expect(draws.count).toBe(settled)
++})
++test('a turn whose requests the engine hid counts its tokens when it ends', async ($, on) => {
++  world(on, { details: true })
++  await start($)
++  await complete($, { agentId: 'fork', turnId: 'hidden' })
++  await turn($)
++  expect((await tile(await mount($), 'tokens')).text).toEqual(['tokens', '2.0k in · 400 out', '6.0k cached'])
++})
++test('a request that a /clear overtakes adds nothing to the new session', async ($, on) => {
++  const w: World = { details: true }
++  world(on, w)
++  await start($)
++  await turn($)
++  w.whileReading = async () => { w.whileReading = undefined; await $.classic.SessionStart({ source: 'clear' }) }
++  await step($)
++  const ui = await mount($, 'desktop')
++  expect(await alts(ui)).toEqual(['Context not known yet'])
++})
++test('a quota window shows its time with a clock slightly behind, and goes once it has reset', async ($, on) => {
++  const { clock } = world(on, { usage: { ...USAGE, rateLimits: [{ kind: 'five_hour', percentUsed: 97, resetsAt: new Date(300 * MIN + 20_000).toISOString() }] } })
++  await start($)
++  const ui = await mount($, 'desktop')
++  expect(await alts(ui)).toContain('5h quota 97% used, 0% of its time passed, resets in 5h 0m')
++  await clock.advance(301 * MIN)
++  expect((await alts(ui)).some(a => a.startsWith('5h'))).toBe(false)
++})
 diff --git a/tests/step-band.test.tsx b/tests/step-band.test.tsx
 index 6fe6129..59ea351 100644
 --- a/tests/step-band.test.tsx
@@ -1745,15 +2039,16 @@ index 6fe6129..59ea351 100644
 +  expect([...saved.keys()]).toEqual(['details'])
  })
 diff --git a/types/index.d.ts b/types/index.d.ts
-index 0b7920e..0868e66 100644
+index 0b7920e..bf32709 100644
 --- a/types/index.d.ts
 +++ b/types/index.d.ts
-@@ -2,8 +2,45 @@ export type StepState = 'todo' | 'done' | 'skip'
+@@ -2,8 +2,46 @@ export type StepState = 'todo' | 'done' | 'skip'
  export type Step = { text: string; state: StepState; reason?: string }
  export type Board = { playbook: string; steps: Step[]; current: number }
  
 +export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
-+export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
++// minutesLeft is null without a reset time, for a window of unknown length, and where no Desktop draws the pills
++export type Limit = { kind: string; percentUsed: number; resetsAt?: string; minutesLeft: number | null }
 +// The main conversation's prompt cache. Whole minutes, so an idle band redraws once a minute; 0 is a cold one
 +export type Cache = { minutesLeft: number; isLow: boolean; recacheTokens: number | null }
 +export type Meter = {
