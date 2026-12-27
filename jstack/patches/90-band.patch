@@ -1,9 +1,9 @@
 diff --git a/hooks/charts.tsx b/hooks/charts.tsx
 new file mode 100644
-index 0000000..f847d3f
+index 0000000..0e18b4b
 --- /dev/null
 +++ b/hooks/charts.tsx
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,132 @@
 +import { atom, read, update } from 'claude-code'
 +import type { EngineInterface, On, SessionUsage, TurnUsage } from 'claude-code'
 +
@@ -47,13 +47,17 @@ index 0000000..f847d3f
 +  }, { lasts: 'transcript' })
 +}
 +export async function toggleCharts($: EngineInterface): Promise<void> {
-+  const opened = (await $.ui.panes()).find(p => p.id === PANE)
-+  // Closed even behind another panel's tab: only a new one comes to the front
-+  if (opened) await $.ui.close({ id: PANE })
-+  if (opened?.isShown) return
-+  if ((await $.ui.open({ id: PANE, title: 'Charts', closeOnEscape: true })).isPlaced) return
-+  await $.ui.close({ id: PANE }) // left open, it would appear unasked once an app that draws panels attaches
-+  $.ui.toast('the charts cannot be shown here')
++  try {
++    const opened = (await $.ui.panes()).find(p => p.id === PANE)
++    // Closed even behind another panel's tab: only a new one comes to the front
++    if (opened) await $.ui.close({ id: PANE })
++    if (opened?.isShown) return
++    if ((await $.ui.open({ id: PANE, title: 'Charts', closeOnEscape: true })).isPlaced) return
++    await $.ui.close({ id: PANE }) // left open, it would appear unasked once an app that draws panels attaches
++    $.ui.toast('the charts cannot be shown here')
++  } catch (err) {
++    $.ui.toast(`could not open or close the charts: ${err instanceof Error ? err.message : String(err)}`)
++  }
 +}
 +
 +const W = 560
@@ -164,10 +168,10 @@ index 0000000..5de4fe4
 +}
 diff --git a/hooks/meter.tsx b/hooks/meter.tsx
 new file mode 100644
-index 0000000..cb00ee5
+index 0000000..e933559
 --- /dev/null
 +++ b/hooks/meter.tsx
-@@ -0,0 +1,498 @@
+@@ -0,0 +1,501 @@
 +import { atom, read, update } from 'claude-code'
 +import type { EngineInterface, On, SessionPromptCache, SessionUsage, TurnUsage } from 'claude-code'
 +
@@ -236,9 +240,13 @@ index 0000000..cb00ee5
 +    isStale: false,
 +  }
 +}
++// Timer readings that failed since the last good reading, whoever made that one. Not in the meter, where a miss that
++// shows nothing would redraw the band
++let misses = 0
 +async function readUsage($: EngineInterface): Promise<Reading | null> {
 +  try {
 +    const [usage, now, surfaces] = await Promise.all([$.session.usage(), $.clock.now(), $.session.surfaces()])
++    misses = 0
 +    return { usage, now, hasPills: surfaces.includes('desktop') }
 +  } catch {
 +    return null
@@ -258,11 +266,9 @@ index 0000000..cb00ee5
 +}
 +// A timer, because the countdowns move in an idle session too, where no event fires. The reading is the engine's own and sends no request
 +export function watchUsage($: EngineInterface): void {
-+  // Counted here and not in the meter, where a miss that shows nothing would redraw the band
-+  let misses = 0
 +  const tick = async () => {
-+    misses = (await refresh($).catch(() => false)) ? 0 : misses + 1
-+    // One missed reading is no news
++    if (!(await refresh($).catch(() => false))) misses++
++    // One or two missed readings are no news
 +    if (misses >= 3 && !(await read($, meter)).isStale) await update($, meter, prev => ({ ...prev, isStale: true }))
 +  }
 +  $.clock.every(10_000, () => void tick().catch(() => undefined))
@@ -461,9 +467,10 @@ index 0000000..cb00ee5
 +  const xdg = (await $.env.get('XDG_CONFIG_HOME')) ?? (home ? `${home}/.config` : null)
 +  const boardPath = xdg && commands.includes(PONYTAIL) ? `${xdg}/ponytail/band/board.html` : null
 +  const hindsight = (await $.env.get('HINDSIGHT_CONFIG')) ?? (home ? `${home}/.hindsight/coding-agent.json` : null)
-+  const [hasCheck, memoryConfig] = await Promise.all([hasCheckScript($), hindsight && (await $.fs.exists(hindsight)) ? hindsight : null])
-+  const details = (await $.store.get('details')) === true
-+  const agentsOpen = (await $.store.get('agentsOpen')) === true
++  // Each optional read has its own fallback: one that fails would otherwise take the menus away with it
++  const [hasCheck, memoryConfig] = await Promise.all([hasCheckScript($), hindsight && (await $.fs.exists(hindsight).catch(() => true)) ? hindsight : null])
++  const details = (await $.store.get('details').catch(() => false)) === true
++  const agentsOpen = (await $.store.get('agentsOpen').catch(() => false)) === true
 +  await update($, meter, prev => ({ ...(reset ? EMPTY : prev), commands, levelPath, boardPath, hasCheck, memoryConfig, details, agentsOpen }))
 +  // Not on a /clear, where the engine may still answer for the session it ends
 +  if (!reset) await refresh($).catch(() => undefined)
@@ -1023,10 +1030,10 @@ index 38860eb..87db033 100644
  Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
 diff --git a/tests/charts.test.tsx b/tests/charts.test.tsx
 new file mode 100644
-index 0000000..ef64889
+index 0000000..7421c7f
 --- /dev/null
 +++ b/tests/charts.test.tsx
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,185 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf } from 'claude-code'
@@ -1034,7 +1041,7 @@ index 0000000..ef64889
 +const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 160, scroll: { offset: 0, bodyRows: 10 }, view: {} }
 +const START = 'The charts start with the first reply.'
 +function world(on: On) {
-+  const w = { percent: 18 as number | undefined, panes: [] as string[], canPlace: true, isShown: true, toasts: [] as string[], opened: 0, kept: [] as unknown[] }
++  const w = { percent: 18 as number | undefined, panes: [] as string[], canPlace: true, isShown: true, panesDown: false, toasts: [] as string[], opened: 0, kept: [] as unknown[] }
 +  mock.env(on, { HOME: '/home/u' })
 +  mock.store(on)
 +  mock.clock(on)
@@ -1048,7 +1055,7 @@ index 0000000..ef64889
 +  on('fs.read', () => ({ deny: 'missing' }) as never)
 +  on('fs.exists', () => ({ value: false }))
 +  on('turn.complete', () => ({ text: '' }))
-+  on('ui.panes', () => ({ value: w.panes.map(id => ({ id, isShown: w.isShown })) }) as never)
++  on('ui.panes', () => w.panesDown ? ({ deny: 'refused' } as never) : ({ value: w.panes.map(id => ({ id, isShown: w.isShown })) }) as never)
 +  on('ui.open', ($, e) => { w.opened++; w.panes.push(e.id); return { value: { isPlaced: w.canPlace } } as never })
 +  on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
 +  on('ui.close', ($, e) => { w.panes = w.panes.filter(id => id !== e.id); return { value: undefined } })
@@ -1090,6 +1097,15 @@ index 0000000..ef64889
 +  await band.press({ key: 'charts' })
 +  expect(w.panes).toEqual([])
 +  expect(w.toasts).toEqual(['the charts cannot be shown here'])
++})
++test('a Charts press that fails says why', async ($, on) => {
++  const w = world(on)
++  w.panesDown = true
++  await start($)
++  const band = await $.ui.mount({ plugin: 'jstack', surface: 'desktop', component: 'AbovePrompt', props: BAND })
++  await band.press({ key: 'charts' })
++  expect(w.toasts.length).toBe(1)
++  expect(w.toasts[0]).toMatch(/^could not open or close the charts: \S/)
 +})
 +test('during the first turn the panel draws the context so far', async ($, on) => {
 +  world(on)
@@ -1205,10 +1221,10 @@ index 0000000..ef64889
 +})
 diff --git a/tests/meter-band.test.tsx b/tests/meter-band.test.tsx
 new file mode 100644
-index 0000000..a775f72
+index 0000000..baf7c9e
 --- /dev/null
 +++ b/tests/meter-band.test.tsx
-@@ -0,0 +1,1139 @@
+@@ -0,0 +1,1169 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf, SessionUsage } from 'claude-code'
@@ -1221,7 +1237,7 @@ index 0000000..a775f72
 +  rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-22T15:40:00Z' }, { kind: 'seven_day', percentUsed: 60 }],
 +  cost: { usd: 0.42 },
 +}
-+type World = { commandFails?: boolean; surfaces?: ('terminal' | 'desktop')[]; commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; unreadable?: string; whileReading?: () => Promise<void> }
++type World = { commandFails?: boolean; surfaces?: ('terminal' | 'desktop')[]; commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; listDown?: boolean; unreadable?: string; existsFails?: boolean; whileReading?: () => Promise<void> }
 +function world(on: On, w: World = {}) {
 +  const ran: unknown[] = []
 +  const toasts: string[] = []
@@ -1245,11 +1261,11 @@ index 0000000..a775f72
 +  on('session.surfaces', () => ({ value: w.surfaces ?? ['terminal', 'desktop'] }))
 +  on('session.cwd', () => ({ value: '/home/u' }))
 +  on('classic.SessionStart', () => ({}))
-+  on('command.list', () => ({ value: (w.commands ?? COMMANDS).map(name => ({ name, description: '', source: 'plugin' }) as never) }))
++  on('command.list', () => w.listDown ? ({ deny: 'refused' } as never) : ({ value: (w.commands ?? COMMANDS).map(name => ({ name, description: '', source: 'plugin' }) as never) }))
 +  on('command.run', ($, e) => { if (w.commandFails) throw new Error('gone'); ran.push({ command: e.command, args: e.args }); return { text: '' } })
 +  on('session.usage', async () => { const value = w.usage ?? USAGE; await w.whileReading?.(); return w.usageDown ? ({ deny: 'refused' } as never) : { value } })
 +  on('fs.read', ($, e) => (e.path in files && e.path !== w.unreadable ? { value: files[e.path]! } : ({ deny: 'missing' } as never)))
-+  on('fs.exists', ($, e) => (e.path === w.unreadable ? ({ deny: 'refused' } as never) : { value: e.path in files }))
++  on('fs.exists', ($, e) => (w.existsFails && e.path === w.unreadable ? ({ deny: 'refused' } as never) : { value: e.path in files }))
 +  on('agent.spawn', () => ({ ...(spawned.shift() ?? { model: 'opus' }) }))
 +  on('turn.complete', () => ({ text: '' }))
 +  on('turn.step', async function* ($, e) { yield CHUNK as never; return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: USAGE_1 } as never })
@@ -1872,7 +1888,7 @@ index 0000000..a775f72
 +  expect((await cacheCell(ui))?.props.color).toBe('warning')
 +})
 +test('a failed read at session start does not stop the countdown', async ($, on) => {
-+  const w: World = { storeDown: true, usage: { ...USAGE, promptCache: { isWarm: true, expiresAt: 5 * MIN, ttl: '5m', recacheTokens: 5000 } } }
++  const w: World = { listDown: true, usage: { ...USAGE, promptCache: { isWarm: true, expiresAt: 5 * MIN, ttl: '5m', recacheTokens: 5000 } } }
 +  const { clock } = world(on, w)
 +  await start($)
 +  await turn($)
@@ -2177,7 +2193,7 @@ index 0000000..a775f72
 +  await ui.press({ key: 'level' })
 +  await ui.press({ key: 'level:lite' })
 +  expect(toasts.length).toBe(2)
-+  expect(toasts.every(t => t.startsWith('could not run the command: '))).toBe(true)
++  expect(toasts.every(t => /^could not run the command: \S/.test(t))).toBe(true)
 +})
 +test('in Desktop the open menu and the chosen level are filled, and nothing else is', async ($, on) => {
 +  world(on)
@@ -2284,23 +2300,28 @@ index 0000000..a775f72
 +  await ui.select({ key: 'level', value: 'lite' })
 +  expect(draws.count).toBe(before + 1)
 +  await ui.select({ key: 'actions', value: 'simplify' })
++  expect(draws.count).toBe(before + 2)
 +  expect(toasts.length).toBe(2)
-+  expect(toasts.every(t => t.startsWith('could not run the command: '))).toBe(true)
++  expect(toasts.every(t => /^could not run the command: \S/.test(t))).toBe(true)
 +})
 +test('Level is off without its file, and n/a when the file cannot be read or names no known level', async ($, on) => {
 +  const flag = '/home/u/.claude/.ponytail-active'
-+  const w: World = { unreadable: flag }
++  const w: World = { unreadable: flag, existsFails: true }
 +  const { files, ran } = world(on, w)
 +  await start($)
++  const levels = async () => ((await (await mount($)).find({ key: 'level' }))?.props.options as { value: string }[]).map(o => o.value)
 +  const shown = async () => (await (await mount($, 'desktop')).find({ key: 'level' }))?.props.label
 +  expect(await shown()).toBe('Level: n/a')
 +  expect(await tips(await mount($, 'desktop'))).toContain('Ponytail: its level file could not be read or names no known level. Press to choose a level.')
++  w.existsFails = false
++  expect(await shown()).toBe('Level: n/a')
 +  w.unreadable = undefined
++  expect(await levels()).toEqual(['off', 'lite', 'full', 'ultra'])
 +  files[flag] = 'extreme\n'
 +  expect(await shown()).toBe('Level: n/a')
 +  const ui = await mount($)
 +  expect((await ui.find({ key: 'level' }))?.props.value).toBe('n/a')
-+  expect(((await ui.find({ key: 'level' }))?.props.options as { value: string }[]).map(o => o.value)).toEqual(['n/a', 'off', 'lite', 'full', 'ultra'])
++  expect(await levels()).toEqual(['n/a', 'off', 'lite', 'full', 'ultra'])
 +  await ui.select({ key: 'level', value: 'n/a' })
 +  await ui.select({ key: 'level', value: 'lite' })
 +  expect(ran).toEqual([{ command: 'ponytail:ponytail', args: 'lite' }])
@@ -2347,6 +2368,31 @@ index 0000000..a775f72
 +  expect(await isShown()).toBe(false)
 +  await clock.advance(TICK)
 +  expect(await isShown()).toBe(true)
++})
++test('a good reading during a turn starts the count of failed readings again', async ($, on) => {
++  const w: World = {}
++  const { clock } = world(on, w)
++  await start($)
++  const ui = await mount($, 'desktop')
++  const isShown = async () => (await alts(ui)).includes('Figures not updating')
++  w.usageDown = true
++  await clock.advance(2 * TICK)
++  w.usageDown = false
++  await step($)
++  w.usageDown = true
++  await clock.advance(2 * TICK)
++  expect(await isShown()).toBe(false)
++  await clock.advance(TICK)
++  expect(await isShown()).toBe(true)
++})
++test('a store or a Hindsight config that cannot be checked at session start leaves the menus in place', async ($, on) => {
++  world(on, { memory: MEMORY, storeDown: true, unreadable: '/home/u/.hindsight/coding-agent.json', existsFails: true })
++  await start($)
++  const ui = await mount($)
++  expect(await ui.find({ key: 'level' })).toBeDefined()
++  expect(await ui.find({ key: 'actions' })).toBeDefined()
++  expect((await ui.find({ key: 'details' }))?.props.label).toBe('More')
++  expect((await memoryButton(ui))?.text).toBe('Memory · n/a')
 +})
 diff --git a/tests/step-band.test.tsx b/tests/step-band.test.tsx
 index 6fe6129..9db4333 100644
@@ -2539,7 +2585,7 @@ index 6fe6129..9db4333 100644
 +  expect(holder(root)?.props?.gap).toBe('sm')
  })
 diff --git a/types/index.d.ts b/types/index.d.ts
-index 0b7920e..8300647 100644
+index 0b7920e..710ffc6 100644
 --- a/types/index.d.ts
 +++ b/types/index.d.ts
 @@ -2,8 +2,50 @@ export type StepState = 'todo' | 'done' | 'skip'
@@ -2561,7 +2607,7 @@ index 0b7920e..8300647 100644
 +  contextPercent: number | null
 +  limits: Limit[]
 +  cache: Cache | null
-+  // The timer's last few readings failed, so the figures above may be out of date
++  // The timer's last few readings failed, so the cost, context, limits and cache may be out of date
 +  isStale: boolean
 +  // agentId to model and agent type, for the subagents still running
 +  running: Record<string, { model: string; type: string }>

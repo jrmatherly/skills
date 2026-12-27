@@ -10,7 +10,7 @@ const USAGE: SessionUsage = {
   rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-22T15:40:00Z' }, { kind: 'seven_day', percentUsed: 60 }],
   cost: { usd: 0.42 },
 }
-type World = { commandFails?: boolean; surfaces?: ('terminal' | 'desktop')[]; commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; unreadable?: string; whileReading?: () => Promise<void> }
+type World = { commandFails?: boolean; surfaces?: ('terminal' | 'desktop')[]; commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; listDown?: boolean; unreadable?: string; existsFails?: boolean; whileReading?: () => Promise<void> }
 function world(on: On, w: World = {}) {
   const ran: unknown[] = []
   const toasts: string[] = []
@@ -34,11 +34,11 @@ function world(on: On, w: World = {}) {
   on('session.surfaces', () => ({ value: w.surfaces ?? ['terminal', 'desktop'] }))
   on('session.cwd', () => ({ value: '/home/u' }))
   on('classic.SessionStart', () => ({}))
-  on('command.list', () => ({ value: (w.commands ?? COMMANDS).map(name => ({ name, description: '', source: 'plugin' }) as never) }))
+  on('command.list', () => w.listDown ? ({ deny: 'refused' } as never) : ({ value: (w.commands ?? COMMANDS).map(name => ({ name, description: '', source: 'plugin' }) as never) }))
   on('command.run', ($, e) => { if (w.commandFails) throw new Error('gone'); ran.push({ command: e.command, args: e.args }); return { text: '' } })
   on('session.usage', async () => { const value = w.usage ?? USAGE; await w.whileReading?.(); return w.usageDown ? ({ deny: 'refused' } as never) : { value } })
   on('fs.read', ($, e) => (e.path in files && e.path !== w.unreadable ? { value: files[e.path]! } : ({ deny: 'missing' } as never)))
-  on('fs.exists', ($, e) => (e.path === w.unreadable ? ({ deny: 'refused' } as never) : { value: e.path in files }))
+  on('fs.exists', ($, e) => (w.existsFails && e.path === w.unreadable ? ({ deny: 'refused' } as never) : { value: e.path in files }))
   on('agent.spawn', () => ({ ...(spawned.shift() ?? { model: 'opus' }) }))
   on('turn.complete', () => ({ text: '' }))
   on('turn.step', async function* ($, e) { yield CHUNK as never; return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: USAGE_1 } as never })
@@ -661,7 +661,7 @@ test('the prompt cache counts down by the minute, warns near the end, then says 
   expect((await cacheCell(ui))?.props.color).toBe('warning')
 })
 test('a failed read at session start does not stop the countdown', async ($, on) => {
-  const w: World = { storeDown: true, usage: { ...USAGE, promptCache: { isWarm: true, expiresAt: 5 * MIN, ttl: '5m', recacheTokens: 5000 } } }
+  const w: World = { listDown: true, usage: { ...USAGE, promptCache: { isWarm: true, expiresAt: 5 * MIN, ttl: '5m', recacheTokens: 5000 } } }
   const { clock } = world(on, w)
   await start($)
   await turn($)
@@ -966,7 +966,7 @@ test('a pick whose command cannot run says so', async ($, on) => {
   await ui.press({ key: 'level' })
   await ui.press({ key: 'level:lite' })
   expect(toasts.length).toBe(2)
-  expect(toasts.every(t => t.startsWith('could not run the command: '))).toBe(true)
+  expect(toasts.every(t => /^could not run the command: \S/.test(t))).toBe(true)
 })
 test('in Desktop the open menu and the chosen level are filled, and nothing else is', async ($, on) => {
   world(on)
@@ -1073,23 +1073,28 @@ test('a terminal menu whose command cannot run says so and draws the real level 
   await ui.select({ key: 'level', value: 'lite' })
   expect(draws.count).toBe(before + 1)
   await ui.select({ key: 'actions', value: 'simplify' })
+  expect(draws.count).toBe(before + 2)
   expect(toasts.length).toBe(2)
-  expect(toasts.every(t => t.startsWith('could not run the command: '))).toBe(true)
+  expect(toasts.every(t => /^could not run the command: \S/.test(t))).toBe(true)
 })
 test('Level is off without its file, and n/a when the file cannot be read or names no known level', async ($, on) => {
   const flag = '/home/u/.claude/.ponytail-active'
-  const w: World = { unreadable: flag }
+  const w: World = { unreadable: flag, existsFails: true }
   const { files, ran } = world(on, w)
   await start($)
+  const levels = async () => ((await (await mount($)).find({ key: 'level' }))?.props.options as { value: string }[]).map(o => o.value)
   const shown = async () => (await (await mount($, 'desktop')).find({ key: 'level' }))?.props.label
   expect(await shown()).toBe('Level: n/a')
   expect(await tips(await mount($, 'desktop'))).toContain('Ponytail: its level file could not be read or names no known level. Press to choose a level.')
+  w.existsFails = false
+  expect(await shown()).toBe('Level: n/a')
   w.unreadable = undefined
+  expect(await levels()).toEqual(['off', 'lite', 'full', 'ultra'])
   files[flag] = 'extreme\n'
   expect(await shown()).toBe('Level: n/a')
   const ui = await mount($)
   expect((await ui.find({ key: 'level' }))?.props.value).toBe('n/a')
-  expect(((await ui.find({ key: 'level' }))?.props.options as { value: string }[]).map(o => o.value)).toEqual(['n/a', 'off', 'lite', 'full', 'ultra'])
+  expect(await levels()).toEqual(['n/a', 'off', 'lite', 'full', 'ultra'])
   await ui.select({ key: 'level', value: 'n/a' })
   await ui.select({ key: 'level', value: 'lite' })
   expect(ran).toEqual([{ command: 'ponytail:ponytail', args: 'lite' }])
@@ -1136,4 +1141,29 @@ test('a failed reading at session start is not one of the three, and a /clear do
   expect(await isShown()).toBe(false)
   await clock.advance(TICK)
   expect(await isShown()).toBe(true)
+})
+test('a good reading during a turn starts the count of failed readings again', async ($, on) => {
+  const w: World = {}
+  const { clock } = world(on, w)
+  await start($)
+  const ui = await mount($, 'desktop')
+  const isShown = async () => (await alts(ui)).includes('Figures not updating')
+  w.usageDown = true
+  await clock.advance(2 * TICK)
+  w.usageDown = false
+  await step($)
+  w.usageDown = true
+  await clock.advance(2 * TICK)
+  expect(await isShown()).toBe(false)
+  await clock.advance(TICK)
+  expect(await isShown()).toBe(true)
+})
+test('a store or a Hindsight config that cannot be checked at session start leaves the menus in place', async ($, on) => {
+  world(on, { memory: MEMORY, storeDown: true, unreadable: '/home/u/.hindsight/coding-agent.json', existsFails: true })
+  await start($)
+  const ui = await mount($)
+  expect(await ui.find({ key: 'level' })).toBeDefined()
+  expect(await ui.find({ key: 'actions' })).toBeDefined()
+  expect((await ui.find({ key: 'details' }))?.props.label).toBe('More')
+  expect((await memoryButton(ui))?.text).toBe('Memory · n/a')
 })

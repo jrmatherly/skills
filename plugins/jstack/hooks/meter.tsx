@@ -66,9 +66,13 @@ function withUsage(prev: Meter, r: Reading): Meter {
     isStale: false,
   }
 }
+// Timer readings that failed since the last good reading, whoever made that one. Not in the meter, where a miss that
+// shows nothing would redraw the band
+let misses = 0
 async function readUsage($: EngineInterface): Promise<Reading | null> {
   try {
     const [usage, now, surfaces] = await Promise.all([$.session.usage(), $.clock.now(), $.session.surfaces()])
+    misses = 0
     return { usage, now, hasPills: surfaces.includes('desktop') }
   } catch {
     return null
@@ -88,11 +92,9 @@ async function refresh($: EngineInterface): Promise<boolean> {
 }
 // A timer, because the countdowns move in an idle session too, where no event fires. The reading is the engine's own and sends no request
 export function watchUsage($: EngineInterface): void {
-  // Counted here and not in the meter, where a miss that shows nothing would redraw the band
-  let misses = 0
   const tick = async () => {
-    misses = (await refresh($).catch(() => false)) ? 0 : misses + 1
-    // One missed reading is no news
+    if (!(await refresh($).catch(() => false))) misses++
+    // One or two missed readings are no news
     if (misses >= 3 && !(await read($, meter)).isStale) await update($, meter, prev => ({ ...prev, isStale: true }))
   }
   $.clock.every(10_000, () => void tick().catch(() => undefined))
@@ -291,9 +293,10 @@ export async function syncMeter($: EngineInterface, reset: boolean): Promise<voi
   const xdg = (await $.env.get('XDG_CONFIG_HOME')) ?? (home ? `${home}/.config` : null)
   const boardPath = xdg && commands.includes(PONYTAIL) ? `${xdg}/ponytail/band/board.html` : null
   const hindsight = (await $.env.get('HINDSIGHT_CONFIG')) ?? (home ? `${home}/.hindsight/coding-agent.json` : null)
-  const [hasCheck, memoryConfig] = await Promise.all([hasCheckScript($), hindsight && (await $.fs.exists(hindsight)) ? hindsight : null])
-  const details = (await $.store.get('details')) === true
-  const agentsOpen = (await $.store.get('agentsOpen')) === true
+  // Each optional read has its own fallback: one that fails would otherwise take the menus away with it
+  const [hasCheck, memoryConfig] = await Promise.all([hasCheckScript($), hindsight && (await $.fs.exists(hindsight).catch(() => true)) ? hindsight : null])
+  const details = (await $.store.get('details').catch(() => false)) === true
+  const agentsOpen = (await $.store.get('agentsOpen').catch(() => false)) === true
   await update($, meter, prev => ({ ...(reset ? EMPTY : prev), commands, levelPath, boardPath, hasCheck, memoryConfig, details, agentsOpen }))
   // Not on a /clear, where the engine may still answer for the session it ends
   if (!reset) await refresh($).catch(() => undefined)

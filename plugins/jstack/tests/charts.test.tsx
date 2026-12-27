@@ -5,7 +5,7 @@ import type { On, RenderPropsOf } from 'claude-code'
 const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 160, scroll: { offset: 0, bodyRows: 10 }, view: {} }
 const START = 'The charts start with the first reply.'
 function world(on: On) {
-  const w = { percent: 18 as number | undefined, panes: [] as string[], canPlace: true, isShown: true, toasts: [] as string[], opened: 0, kept: [] as unknown[] }
+  const w = { percent: 18 as number | undefined, panes: [] as string[], canPlace: true, isShown: true, panesDown: false, toasts: [] as string[], opened: 0, kept: [] as unknown[] }
   mock.env(on, { HOME: '/home/u' })
   mock.store(on)
   mock.clock(on)
@@ -19,7 +19,7 @@ function world(on: On) {
   on('fs.read', () => ({ deny: 'missing' }) as never)
   on('fs.exists', () => ({ value: false }))
   on('turn.complete', () => ({ text: '' }))
-  on('ui.panes', () => ({ value: w.panes.map(id => ({ id, isShown: w.isShown })) }) as never)
+  on('ui.panes', () => w.panesDown ? ({ deny: 'refused' } as never) : ({ value: w.panes.map(id => ({ id, isShown: w.isShown })) }) as never)
   on('ui.open', ($, e) => { w.opened++; w.panes.push(e.id); return { value: { isPlaced: w.canPlace } } as never })
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.close', ($, e) => { w.panes = w.panes.filter(id => id !== e.id); return { value: undefined } })
@@ -61,6 +61,15 @@ test('where no panel can be drawn the button says so and leaves none waiting', a
   await band.press({ key: 'charts' })
   expect(w.panes).toEqual([])
   expect(w.toasts).toEqual(['the charts cannot be shown here'])
+})
+test('a Charts press that fails says why', async ($, on) => {
+  const w = world(on)
+  w.panesDown = true
+  await start($)
+  const band = await $.ui.mount({ plugin: 'jstack', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  await band.press({ key: 'charts' })
+  expect(w.toasts.length).toBe(1)
+  expect(w.toasts[0]).toMatch(/^could not open or close the charts: \S/)
 })
 test('during the first turn the panel draws the context so far', async ($, on) => {
   world(on)

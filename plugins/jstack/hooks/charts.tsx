@@ -41,13 +41,17 @@ export async function countTurn($: EngineInterface, spent: TurnUsage | undefined
   }, { lasts: 'transcript' })
 }
 export async function toggleCharts($: EngineInterface): Promise<void> {
-  const opened = (await $.ui.panes()).find(p => p.id === PANE)
-  // Closed even behind another panel's tab: only a new one comes to the front
-  if (opened) await $.ui.close({ id: PANE })
-  if (opened?.isShown) return
-  if ((await $.ui.open({ id: PANE, title: 'Charts', closeOnEscape: true })).isPlaced) return
-  await $.ui.close({ id: PANE }) // left open, it would appear unasked once an app that draws panels attaches
-  $.ui.toast('the charts cannot be shown here')
+  try {
+    const opened = (await $.ui.panes()).find(p => p.id === PANE)
+    // Closed even behind another panel's tab: only a new one comes to the front
+    if (opened) await $.ui.close({ id: PANE })
+    if (opened?.isShown) return
+    if ((await $.ui.open({ id: PANE, title: 'Charts', closeOnEscape: true })).isPlaced) return
+    await $.ui.close({ id: PANE }) // left open, it would appear unasked once an app that draws panels attaches
+    $.ui.toast('the charts cannot be shown here')
+  } catch (err) {
+    $.ui.toast(`could not open or close the charts: ${err instanceof Error ? err.message : String(err)}`)
+  }
 }
 
 const W = 560
