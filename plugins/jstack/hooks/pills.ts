@@ -1,8 +1,9 @@
-import type { Meter } from '../types'
-import { short } from './charts'
+import type { Board, Meter } from '../types'
+import { esc, short } from './charts'
 
 // Drawn as SVG, since a Box's fill has square corners and no icon. One drawing per pill, so the row wraps between them
-export type Pill = { key: string; source: string; alt: string }
+// `tip` says on hover what the figure means
+export type Pill = { key: string; source: string; alt: string; width: number; tip: string }
 type Tone = 'success' | 'warning' | 'error'
 type Part = { icon: string } | { dim: string } | { bold: string; isLow?: boolean } | { bar: number; tone: Tone; mark?: number } | { rule: true }
 
@@ -19,8 +20,12 @@ const TINT = {
   green: ['#d5e1d2', '#2b4129', '#48853f', '#8fcf85'],
   blue: ['#d3d8ed', '#2a3557', '#4059b8', '#93a9f2'],
   sand: ['#e4ddc9', '#453b22', '#94731c', '#dcb95c'],
+  slate: ['#dadde1', '#383c42', '#57606a', '#aeb6bf'],
 } as const
 const ICON = {
+  clock: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.4"/>',
+  turn: '<path d="M13 8a5 5 0 1 1-1.600-3.700M13.200 2.200v3h-3"/>',
+  agent: '<circle cx="8" cy="5.200" r="2.700"/><path d="M2.800 13.500q.6-3.800 5.200-3.800t5.200 3.800"/>',
   gauge: '<path d="M2.5 11.5a6 6 0 1 1 11 0M8 9.5l2.6-3.2"/>',
   bolt: '<path d="M8.8 2 3.8 9h3.7l-.6 5 5.3-7.2H8.3z"/>',
   week: '<rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.8h11M5.5 2v2.6M10.5 2v2.6"/>',
@@ -32,7 +37,7 @@ const ICON = {
 const H = 26, CH = 7.2, BAR = 44
 const widthOf = (p: Part) => ('icon' in p ? 14 : 'bar' in p ? BAR : 'rule' in p ? 1 : ('dim' in p ? p.dim : p.bold).length * CH)
 
-function pill(key: string, alt: string, tint: keyof typeof TINT, parts: Part[]): Pill {
+function pill(key: string, alt: string, tint: keyof typeof TINT, parts: Part[], tip: string): Pill {
   const [fill, darkFill, ink, darkInk] = TINT[tint]
   let x = 9
   const body = parts.map(p => {
@@ -47,12 +52,14 @@ function pill(key: string, alt: string, tint: keyof typeof TINT, parts: Part[]):
     }
     const [text, look] = 'dim' in p ? [p.dim, 'd'] : [p.bold, p.isLow ? 'b w' : 'b']
     // textLength pins the width, so a fallback font cannot run out of the pill
-    return `<text class="${look}" x="${at}" y="17" textLength="${(text.length * CH).toFixed(1)}">${text}</text>`
+    return `<text class="${look}" x="${at}" y="17" textLength="${(text.length * CH).toFixed(1)}">${esc(text)}</text>`
   })
   const w = Math.ceil(x + 3)
   return {
     key,
     alt,
+    width: w,
+    tip,
     source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${H}" width="${w}" height="${H}" font-family="ui-monospace, Menlo, monospace" font-size="12"><style>
 .f{fill:${fill}}.i{fill:none;stroke:${ink};stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.d{fill:#4f5754}.b{fill:#171a19;font-weight:700}.w{fill:#8a4b00}.r{fill:#0000002b}.k{fill:#2b302e}.success{fill:#5b9a4c}.warning{fill:#c98a12}.error{fill:#cf4436}
 @media (prefers-color-scheme: dark){.f{fill:${darkFill}}.i{stroke:${darkInk}}.d{fill:#b9c0bd}.b{fill:#f4f6f5}.w{fill:#ffc35c}.r{fill:#ffffff30}.k{fill:#f0f2f1}.success{fill:#7cc46a}.warning{fill:#e8b04a}.error{fill:#f0796c}}
@@ -64,19 +71,41 @@ function left(minutes: number): string {
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${minutes % 60}m` : `${minutes}m`
 }
 
+// What More adds: the figures the row leaves out. `resets` is each quota's label and reset time
+export function morePills(m: Meter, busy: string, resets: { kind: string; label: string; at: string }[]): Pill[] {
+  const unit = m.turns === 1 ? 'turn' : 'turns'
+  return [
+    pill('turns', `${m.turns} ${unit}`, 'slate', [{ icon: ICON.turn }, { bold: `${m.turns}` }, { dim: unit }], 'Turns finished in this session.'),
+    pill('time', `Agent time ${busy}`, 'slate', [{ icon: ICON.clock }, { bold: busy }], 'How long Claude has worked, over the finished turns.'),
+    ...resets.map(({ kind, label, at }) => pill(`reset-${kind}`, `${label} resets ${at}`, 'violet', [{ icon: ICON.week }, { dim: `${label} resets` }, { bold: at }], `When your ${label} quota starts again.`)),
+  ]
+}
+export const agentsPill = (running: number, done: number): Pill =>
+  pill('agents-count', `Agents: ${running} running, ${done} done`, 'slate', [{ icon: ICON.agent }, { bold: `${running}` }, { dim: 'running' }, { bold: `${done}` }, { dim: 'done' }], 'Subagents: running now, and finished.')
+export const agentPill = (id: string, type: string, model: string): Pill => pill(`agent-${id}`, `${type} on ${model}`, 'slate', [{ icon: ICON.agent }, { dim: type }, { bold: model }], 'A running subagent: its type and its model.')
+export function stepPill(b: Board): Pill {
+  const total = b.steps.length, at = Math.min(b.current + 1, total)
+  const closed = b.steps.filter(s => s.state !== 'todo').length
+  const name = Array.from(b.playbook)
+  return pill('step', `${b.playbook}: step ${at} of ${total}`, 'teal', [{ dim: name.length > 24 ? `${name.slice(0, 23).join('')}…` : b.playbook }, { bar: (100 * closed) / total, tone: 'success' }, { bold: `${at}/${total}` }], `The j-mode playbook Claude is following: ${b.playbook}. ${closed} of ${total} steps are done or skipped.`)
+}
+
 export function pills(m: Meter): Pill[] {
   const out: Pill[] = []
-  if (m.contextPercent === null) out.push(pill('context', 'Context not known yet', 'blue', [{ dim: 'ctx n/a' }]))
+  if (m.contextPercent === null) out.push(pill('context', 'Context not known yet', 'blue', [{ dim: 'ctx n/a' }], 'How full the context window is. Known after the next reply.'))
   else {
     const p = Math.round(m.contextPercent)
-    out.push(pill('context', `Context ${p}% full`, 'blue', [{ dim: 'ctx' }, { bar: p, tone: contextTone(m.contextPercent) }, { bold: `${p}%` }]))
+    out.push(pill('context', `Context ${p}% full`, 'blue', [{ dim: 'ctx' }, { bar: p, tone: contextTone(m.contextPercent) }, { bold: `${p}%` }], `Context window: ${p}% full. Amber from 60%, red from 85%.`))
   }
   if (m.cache) {
     const { minutesLeft, isLow, recacheTokens } = m.cache
     const again = recacheTokens === null ? '' : short(recacheTokens)
     const parts: Part[] = [{ icon: ICON.bolt }, { bold: minutesLeft > 0 ? `${minutesLeft}m` : 'cold', isLow }]
     if (again) parts.push({ dim: again })
-    out.push(pill('cache', minutesLeft > 0 ? `Prompt cache warm for ${minutesLeft}m` : `Prompt cache cold${again ? `, ${again} tokens to re-cache` : ''}`, 'sand', parts))
+    const tip = minutesLeft > 0
+      ? `Prompt cache: ${minutesLeft}m until it expires. A message sent before then reuses it and costs less.`
+      : `The prompt cache has expired. The next message caches ${again ? `${again} tokens` : 'the conversation'} again.`
+    out.push(pill('cache', minutesLeft > 0 ? `Prompt cache warm for ${minutesLeft}m` : `Prompt cache cold${again ? `, ${again} tokens to re-cache` : ''}`, 'sand', parts, tip))
   }
   for (const l of m.limits) {
     const window = WINDOWS[l.kind]
@@ -90,14 +119,28 @@ export function pills(m: Meter): Pill[] {
     const parts: Part[] = [{ icon: isWeek ? ICON.week : ICON.gauge }, { dim: label }, { bar: p, tone: quotaTone(l.percentUsed), mark }, { bold: `${p}%` }]
     if (reset) parts.push({ rule: true }, { dim: reset })
     const alt = `${label} quota ${p}% used${mark === undefined ? '' : `, ${Math.round(mark * 100)}% of its time passed, resets in ${reset}`}`
-    out.push(pill(`limit-${l.kind}`, alt, isWeek ? 'violet' : 'teal', parts))
+    const tip = `${label} quota: ${p}% used.${mark === undefined ? '' : ` The mark is the time passed, ${Math.round(mark * 100)}%: a bar beyond it uses the quota faster than it lasts. Resets in ${reset}.`}`
+    out.push(pill(`limit-${l.kind}`, alt, isWeek ? 'violet' : 'teal', parts, tip))
   }
   const { input, output, cacheRead, cacheWrite } = m.tokens
   if (input + output + cacheRead + cacheWrite > 0) {
-    out.push(pill('input', `${short(input + cacheWrite)} tokens in`, 'rose', [{ icon: ICON.up }, { bold: short(input + cacheWrite) }]))
-    out.push(pill('output', `${short(output)} tokens out`, 'green', [{ icon: ICON.down }, { bold: short(output) }]))
-    out.push(pill('cached', `${short(cacheRead)} tokens read from the cache`, 'blue', [{ icon: ICON.layers }, { bold: short(cacheRead) }]))
+    out.push(pill('input', `${short(input + cacheWrite)} tokens in`, 'rose', [{ icon: ICON.up }, { bold: short(input + cacheWrite) }], 'Tokens sent to Claude that were not in the cache, subagents included.'))
+    out.push(pill('output', `${short(output)} tokens out`, 'green', [{ icon: ICON.down }, { bold: short(output) }], 'Tokens Claude wrote, subagents included.'))
+    out.push(pill('cached', `${short(cacheRead)} tokens read from the cache`, 'blue', [{ icon: ICON.layers }, { bold: short(cacheRead) }], 'Tokens read from the prompt cache, which cost less. Subagents included.'))
   }
-  if (m.costUsd !== null) out.push(pill('cost', `Session cost $${m.costUsd.toFixed(2)}`, 'sand', [{ icon: ICON.coin }, { bold: `$${m.costUsd.toFixed(2)}` }]))
+  if (m.costUsd !== null) out.push(pill('cost', `Session cost $${m.costUsd.toFixed(2)}`, 'sand', [{ icon: ICON.coin }, { bold: `$${m.costUsd.toFixed(2)}` }], 'What this session has cost so far. An estimate, not your bill.'))
+  return out
+}
+
+// Which pills of a wrapped row sit too near its right edge for a card that opens rightwards. Desktop counts a column as
+// about 8 px; the row's gap is about 6
+export function nearRight(row: Pill[], columns: number, tipColumns: number): Set<string> {
+  const room = columns * 8, out = new Set<string>()
+  let x = 0
+  for (const p of row) {
+    if (x > 0 && x + p.width > room) x = 0
+    if (x + tipColumns * 8 > room) out.add(p.key)
+    x += p.width + 6
+  }
   return out
 }

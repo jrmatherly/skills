@@ -36,6 +36,8 @@ test('the four most used follow, and one with $ARGUMENTS opens its text box', { 
   await begin($, w)
   const ui = await row($)
   expect(await labels(ui)).toEqual(['Prompts', 'Clippings 0', 'land…', 'review', 'a', 'b'])
+  expect((await ui.findAll({ type: 'Button' })).some(b => b.props.plain)).toBe(false)
+  expect(await ui.find({ type: 'Text', text: 'Use the saved prompt land. It asks for your text first.' })).toBeDefined()
   await ui.press({ key: 'top:library:/prompts/review.md' })
   expect(w.fills.map(f => f.text)).toEqual(['Review'])
   const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })

@@ -11,7 +11,7 @@ const charts = atom({ plugin: 'jstack', key: 'charts' } as const, NONE, { shape:
 const meter = atom({ plugin: 'jstack', key: 'meter' } as const, EMPTY)
 
 export const short = (n: number) => (n < 1000 ? `${n}` : n < 1e6 ? `${(n / 1e3).toFixed(1)}k` : `${(n / 1e6).toFixed(1)}M`)
-const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
+export const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 // A control character makes the engine refuse the whole panel
 const nameOf = (model: string) => model.replace(/\p{Cc}+/gu, ' ').replace(/^.*?claude-/, '')
 

@@ -4,7 +4,8 @@ import type { EngineInterface, On, SessionPromptCache, SessionUsage, TurnUsage }
 import type { Cache, Limit, Meter, Tokens } from '../types'
 import { countTurn, registerCharts, short, toggleCharts } from './charts'
 import { EMPTY } from './empty'
-import { contextTone, pills, quotaTone, WINDOWS } from './pills'
+import { agentPill, agentsPill, contextTone, morePills, nearRight, type Pill, pills, quotaTone, WINDOWS } from './pills'
+import { TIP_COLUMNS, withTip } from './tip'
 
 const meter = atom({ plugin: 'jstack', key: 'meter' } as const, EMPTY)
 const LEVELS = ['off', 'lite', 'full', 'ultra']
@@ -169,6 +170,13 @@ async function memoryState($: EngineInterface, signal: AbortSignal, c: MemoryCon
   // The hooks drop a trailing slash too; kept, it would ask for //health
   const base = isRemote(c) ? String(c.apiUrl ?? '').replace(/\/$/, '') : `http://127.0.0.1:${c.apiPort ?? DEFAULT_PORT}`
   return base && (await serverUp($, signal, `${base}/health`)) ? 'on' : 'down'
+}
+function memoryTip(state: MemoryState, c: MemoryConfig | null): string {
+  if (state === 'n/a') return 'Hindsight memory: its config file could not be read.'
+  if (state === 'off') return 'Hindsight memory is switched off. Turn it on with `hindsight-memory on`.'
+  const where = c && isRemote(c) ? 'your own server' : 'this machine'
+  const now = state === 'on' ? `Hindsight memory is running on ${where}.` : `Hindsight memory on ${where} does not answer.`
+  return where === 'this machine' ? `${now} Press to ${state === 'on' ? '' : 'start it and '}open its dashboard.` : now
 }
 const MEMORY_TONE: Partial<Record<MemoryState, 'success' | 'warning'>> = { on: 'success', down: 'warning' }
 // The embed's own readiness test, a 200 from /api/health, so another process on the port is not taken for the dashboard.
@@ -336,24 +344,6 @@ export function registerMeter(on: On): void {
     const { Box, Text, Button, Select } = $.ui.resolve(e)
     // Only Desktop is known to draw the pills well, so every other surface keeps the figures as text
     const Svg = e.surface === 'desktop' ? $.ui.resolve(e).Svg : null
-    type Tile = { key: string; label: string; value: string; sub?: string; color?: 'error' | 'warning'; isDim?: boolean }
-    const activity: Tile[] = [
-      { key: 'turns', label: 'turns', value: `${m.turns}` },
-      { key: 'time', label: 'agent time', value: elapsed(m.busyMs) },
-    ]
-    const quota = (l: Limit) => `${WINDOWS[l.kind]?.label ?? l.kind} quota`
-    // The pills carry the other figures, so More adds what they leave out
-    const tiles: Tile[] = Svg
-      ? [...activity, ...m.limits.flatMap(l => { const at = resetAt(l); return at ? [{ key: `limit-${l.kind}`, label: `${quota(l)} resets`, value: at }] : [] })]
-      : [
-          { key: 'cost', label: 'cost', value: m.costUsd === null ? 'n/a' : `$${m.costUsd.toFixed(2)}`, isDim: m.costUsd === null },
-          { key: 'tokens', label: 'tokens', value: `${short(m.tokens.input + m.tokens.cacheWrite)} in · ${short(m.tokens.output)} out`, sub: `${short(m.tokens.cacheRead)} cached` },
-          ...activity,
-          ...m.limits.map((l): Tile => {
-            const tone = quotaTone(l.percentUsed), at = resetAt(l)
-            return { key: `limit-${l.kind}`, label: quota(l), value: `${l.percentUsed}%`, sub: at && `resets ${at}`, color: tone === 'success' ? undefined : tone }
-          }),
-        ]
     const { boardPath, memoryConfig } = m
     const actions = [
       ...COMMANDS.filter(c => m.commands.includes(c.command)).map(c => ({ value: c.value, label: c.label, run: () => $.command.run({ command: c.command }) })),
@@ -361,39 +351,87 @@ export function registerMeter(on: On): void {
       ...(m.hasCheck ? [{ value: 'check', label: 'Check', run: () => check($) }] : []),
     ]
     const running = Object.entries(m.running)
+    const hasMore = m.details && (m.turns > 0 || Boolean(m.costUsd))
+    const nameOf = (l: Limit) => WINDOWS[l.kind]?.label ?? l.kind
+    const level = (label: string | undefined, name: (l: string) => string) => (
+      <Select key="level" label={label} options={LEVELS.map(l => ({ value: l, label: name(l) }))} value={active ?? 'off'} onSelect={l => $.command.run({ command: PONYTAIL, args: l })} />
+    )
+    // value stays '' so the control reads as a menu; picking its first entry does nothing
+    const menu = (label: string | undefined, first: string) => (
+      <Select key="actions" label={label} options={[{ value: '', label: first }, ...actions]} value="" onSelect={v => actions.find(a => a.value === v)?.run()} />
+    )
+    // In Desktop a pill is a figure to read and a grey chip a control to press: `plain` would take the chip away
+    const plain = Svg ? undefined : true
+    const memoryButton = memoryConfig && memory ? (
+      <Button key="memory" plain={plain} onPress={() => openMemory($, memoryConfig)}>
+        <Text key="memory-state" color={MEMORY_TONE[memory]} dimColor={!(memory in MEMORY_TONE)}>{`Memory · ${memory}`}</Text>
+      </Button>
+    ) : null
+    const details = <Button key="details" plain={plain} label={m.details ? 'Less' : 'More'} onPress={() => toggle($, 'details')} />
+    const chartsButton = <Button key="charts" plain={plain} label="Charts" onPress={() => toggleCharts($)} />
+    if (Svg) {
+      const resets = m.limits.flatMap(l => {
+        const at = resetAt(l)
+        return at ? [{ kind: l.kind, label: nameOf(l), at }] : []
+      })
+      const figures = [...pills(m), ...(running.length + m.done > 0 ? [agentsPill(running.length, m.done)] : []), ...(hasMore ? morePills(m, elapsed(m.busyMs), resets) : [])]
+      const agents = m.agentsOpen ? running.map(([id, a]) => agentPill(id, a.type, family(a.model))) : []
+      const ui = { Box, Text }
+      const row = (key: string, list: Pill[]) => {
+        const atRight = nearRight(list, e.props.bodyColumns, TIP_COLUMNS)
+        return (
+          <Box key={key} flexDirection="row" flexWrap="wrap" gap="xs">
+            {list.map(p => withTip(ui, p.key, <Svg key={p.key} source={p.source} alt={p.alt} />, p.tip, 'below', atRight.has(p.key)))}
+          </Box>
+        )
+      }
+      return (
+        <Box flexDirection="column">
+          <Box key="band" flexDirection="column" gap="sm">
+            {row('pills', figures)}
+            {agents.length > 0 ? row('agents-row', agents) : null}
+            <Box key="controls" flexDirection="row" flexWrap="wrap" gap="xs">
+              {ponytail ? withTip(ui, 'level', level(undefined, l => `Level · ${l}`), 'Ponytail: how hard Claude aims for the smallest change. Off stops it.', 'above') : null}
+              {actions.length > 0 ? withTip(ui, 'actions', menu(undefined, 'Actions'), `Run a command now: ${actions.map(a => a.label).join(', ')}.`, 'above') : null}
+              {memoryButton && memory ? withTip(ui, 'memory', memoryButton, memoryTip(memory, hindsight), 'above') : null}
+              {withTip(ui, 'details', details, `${m.details ? 'Hide' : 'Show'} the turns, the agent time and when each quota resets.`, 'above')}
+              {withTip(ui, 'charts', chartsButton, 'Open or close a panel with the context per turn and the tokens per model.', 'above')}
+              {running.length > 0 ? withTip(ui, 'agents', <Button key="agents" label={m.agentsOpen ? 'Hide agents' : 'Agents'} onPress={() => toggle($, 'agentsOpen')} />, `${m.agentsOpen ? 'Hide' : 'List'} the running subagents.`, 'above') : null}
+            </Box>
+          </Box>
+          {below}
+        </Box>
+      )
+    }
+    const tiles: { key: string; label: string; value: string; sub?: string; color?: 'error' | 'warning'; isDim?: boolean }[] = [
+      { key: 'cost', label: 'cost', value: m.costUsd === null ? 'n/a' : `$${m.costUsd.toFixed(2)}`, isDim: m.costUsd === null },
+      { key: 'tokens', label: 'tokens', value: `${short(m.tokens.input + m.tokens.cacheWrite)} in · ${short(m.tokens.output)} out`, sub: `${short(m.tokens.cacheRead)} cached` },
+      { key: 'turns', label: 'turns', value: `${m.turns}` },
+      { key: 'time', label: 'agent time', value: elapsed(m.busyMs) },
+      ...m.limits.map(l => {
+        const tone = quotaTone(l.percentUsed), at = resetAt(l)
+        return { key: `limit-${l.kind}`, label: `${nameOf(l)} quota`, value: `${l.percentUsed}%`, sub: at && `resets ${at}`, color: tone === 'success' ? undefined : tone }
+      }),
+    ]
     return (
       // The engine's own tree (`below`) refuses to sit under a Box with `width`, so the root has none
       <Box flexDirection="column">
-        {Svg ? (
-          <Box key="pills" flexDirection="row" flexWrap="wrap" gap="xs">
-            {pills(m).map(p => <Svg key={p.key} source={p.source} alt={p.alt} />)}
-          </Box>
-        ) : null}
         <Box key="controls" flexDirection="row" flexWrap="wrap" columnGap={2}>
-          {Svg ? null : m.contextPercent === null ? (
+          {m.contextPercent === null ? (
             <Text key="context" dimColor>context n/a</Text>
           ) : (
             <Text key="context" tabular color={contextTone(m.contextPercent)}>{`context ${Math.round(m.contextPercent)}%`}</Text>
           )}
-          {m.cache && !Svg ? (
+          {m.cache ? (
             <Text key="cache" tabular color={m.cache.isLow ? 'warning' : undefined} dimColor={!m.cache.isLow}>{cacheText(m.cache)}</Text>
           ) : null}
-          {ponytail ? (
-            <Select key="level" label="Level" options={LEVELS.map(l => ({ value: l, label: l }))} value={active ?? 'off'} onSelect={l => $.command.run({ command: PONYTAIL, args: l })} />
-          ) : null}
-          {actions.length > 0 ? (
-            // value stays '' so the control reads as a menu; picking '…' does nothing
-            <Select key="actions" label="Actions" options={[{ value: '', label: '…' }, ...actions]} value="" onSelect={v => actions.find(a => a.value === v)?.run()} />
-          ) : null}
-          {memoryConfig && memory ? (
-            <Button key="memory" plain onPress={() => openMemory($, memoryConfig)}>
-              <Text key="memory-state" color={MEMORY_TONE[memory]} dimColor={!(memory in MEMORY_TONE)}>{`Memory · ${memory}`}</Text>
-            </Button>
-          ) : null}
-          <Button key="details" plain label={m.details ? 'Less' : 'More'} onPress={() => toggle($, 'details')} />
-          <Button key="charts" plain label="Charts" onPress={() => toggleCharts($)} />
+          {ponytail ? level('Level', l => l) : null}
+          {actions.length > 0 ? menu('Actions', '…') : null}
+          {memoryButton}
+          {details}
+          {chartsButton}
         </Box>
-        {m.details && (m.turns > 0 || m.costUsd) ? (
+        {hasMore ? (
           // No width: Desktop shrinks every cell of a sized row to an ellipsis, so the row wraps instead
           <Box key="metrics" flexDirection="row" flexWrap="wrap" columnGap={3} rowGap={1}>
             {tiles.map(t => (

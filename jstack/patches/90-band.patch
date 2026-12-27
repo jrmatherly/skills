@@ -1,6 +1,6 @@
 diff --git a/hooks/charts.tsx b/hooks/charts.tsx
 new file mode 100644
-index 0000000..4fed73d
+index 0000000..34e67ec
 --- /dev/null
 +++ b/hooks/charts.tsx
 @@ -0,0 +1,127 @@
@@ -17,7 +17,7 @@ index 0000000..4fed73d
 +const meter = atom({ plugin: 'jstack', key: 'meter' } as const, EMPTY)
 +
 +export const short = (n: number) => (n < 1000 ? `${n}` : n < 1e6 ? `${(n / 1e3).toFixed(1)}k` : `${(n / 1e6).toFixed(1)}M`)
-+const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
++export const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 +// A control character makes the engine refuse the whole panel
 +const nameOf = (model: string) => model.replace(/\p{Cc}+/gu, ' ').replace(/^.*?claude-/, '')
 +
@@ -161,17 +161,18 @@ index 0000000..55b828c
 +}
 diff --git a/hooks/meter.tsx b/hooks/meter.tsx
 new file mode 100644
-index 0000000..a62a9a0
+index 0000000..d538c89
 --- /dev/null
 +++ b/hooks/meter.tsx
-@@ -0,0 +1,427 @@
+@@ -0,0 +1,465 @@
 +import { atom, read, update } from 'claude-code'
 +import type { EngineInterface, On, SessionPromptCache, SessionUsage, TurnUsage } from 'claude-code'
 +
 +import type { Cache, Limit, Meter, Tokens } from '../types'
 +import { countTurn, registerCharts, short, toggleCharts } from './charts'
 +import { EMPTY } from './empty'
-+import { contextTone, pills, quotaTone, WINDOWS } from './pills'
++import { agentPill, agentsPill, contextTone, morePills, nearRight, type Pill, pills, quotaTone, WINDOWS } from './pills'
++import { TIP_COLUMNS, withTip } from './tip'
 +
 +const meter = atom({ plugin: 'jstack', key: 'meter' } as const, EMPTY)
 +const LEVELS = ['off', 'lite', 'full', 'ultra']
@@ -336,6 +337,13 @@ index 0000000..a62a9a0
 +  // The hooks drop a trailing slash too; kept, it would ask for //health
 +  const base = isRemote(c) ? String(c.apiUrl ?? '').replace(/\/$/, '') : `http://127.0.0.1:${c.apiPort ?? DEFAULT_PORT}`
 +  return base && (await serverUp($, signal, `${base}/health`)) ? 'on' : 'down'
++}
++function memoryTip(state: MemoryState, c: MemoryConfig | null): string {
++  if (state === 'n/a') return 'Hindsight memory: its config file could not be read.'
++  if (state === 'off') return 'Hindsight memory is switched off. Turn it on with `hindsight-memory on`.'
++  const where = c && isRemote(c) ? 'your own server' : 'this machine'
++  const now = state === 'on' ? `Hindsight memory is running on ${where}.` : `Hindsight memory on ${where} does not answer.`
++  return where === 'this machine' ? `${now} Press to ${state === 'on' ? '' : 'start it and '}open its dashboard.` : now
 +}
 +const MEMORY_TONE: Partial<Record<MemoryState, 'success' | 'warning'>> = { on: 'success', down: 'warning' }
 +// The embed's own readiness test, a 200 from /api/health, so another process on the port is not taken for the dashboard.
@@ -503,24 +511,6 @@ index 0000000..a62a9a0
 +    const { Box, Text, Button, Select } = $.ui.resolve(e)
 +    // Only Desktop is known to draw the pills well, so every other surface keeps the figures as text
 +    const Svg = e.surface === 'desktop' ? $.ui.resolve(e).Svg : null
-+    type Tile = { key: string; label: string; value: string; sub?: string; color?: 'error' | 'warning'; isDim?: boolean }
-+    const activity: Tile[] = [
-+      { key: 'turns', label: 'turns', value: `${m.turns}` },
-+      { key: 'time', label: 'agent time', value: elapsed(m.busyMs) },
-+    ]
-+    const quota = (l: Limit) => `${WINDOWS[l.kind]?.label ?? l.kind} quota`
-+    // The pills carry the other figures, so More adds what they leave out
-+    const tiles: Tile[] = Svg
-+      ? [...activity, ...m.limits.flatMap(l => { const at = resetAt(l); return at ? [{ key: `limit-${l.kind}`, label: `${quota(l)} resets`, value: at }] : [] })]
-+      : [
-+          { key: 'cost', label: 'cost', value: m.costUsd === null ? 'n/a' : `$${m.costUsd.toFixed(2)}`, isDim: m.costUsd === null },
-+          { key: 'tokens', label: 'tokens', value: `${short(m.tokens.input + m.tokens.cacheWrite)} in · ${short(m.tokens.output)} out`, sub: `${short(m.tokens.cacheRead)} cached` },
-+          ...activity,
-+          ...m.limits.map((l): Tile => {
-+            const tone = quotaTone(l.percentUsed), at = resetAt(l)
-+            return { key: `limit-${l.kind}`, label: quota(l), value: `${l.percentUsed}%`, sub: at && `resets ${at}`, color: tone === 'success' ? undefined : tone }
-+          }),
-+        ]
 +    const { boardPath, memoryConfig } = m
 +    const actions = [
 +      ...COMMANDS.filter(c => m.commands.includes(c.command)).map(c => ({ value: c.value, label: c.label, run: () => $.command.run({ command: c.command }) })),
@@ -528,39 +518,87 @@ index 0000000..a62a9a0
 +      ...(m.hasCheck ? [{ value: 'check', label: 'Check', run: () => check($) }] : []),
 +    ]
 +    const running = Object.entries(m.running)
++    const hasMore = m.details && (m.turns > 0 || Boolean(m.costUsd))
++    const nameOf = (l: Limit) => WINDOWS[l.kind]?.label ?? l.kind
++    const level = (label: string | undefined, name: (l: string) => string) => (
++      <Select key="level" label={label} options={LEVELS.map(l => ({ value: l, label: name(l) }))} value={active ?? 'off'} onSelect={l => $.command.run({ command: PONYTAIL, args: l })} />
++    )
++    // value stays '' so the control reads as a menu; picking its first entry does nothing
++    const menu = (label: string | undefined, first: string) => (
++      <Select key="actions" label={label} options={[{ value: '', label: first }, ...actions]} value="" onSelect={v => actions.find(a => a.value === v)?.run()} />
++    )
++    // In Desktop a pill is a figure to read and a grey chip a control to press: `plain` would take the chip away
++    const plain = Svg ? undefined : true
++    const memoryButton = memoryConfig && memory ? (
++      <Button key="memory" plain={plain} onPress={() => openMemory($, memoryConfig)}>
++        <Text key="memory-state" color={MEMORY_TONE[memory]} dimColor={!(memory in MEMORY_TONE)}>{`Memory · ${memory}`}</Text>
++      </Button>
++    ) : null
++    const details = <Button key="details" plain={plain} label={m.details ? 'Less' : 'More'} onPress={() => toggle($, 'details')} />
++    const chartsButton = <Button key="charts" plain={plain} label="Charts" onPress={() => toggleCharts($)} />
++    if (Svg) {
++      const resets = m.limits.flatMap(l => {
++        const at = resetAt(l)
++        return at ? [{ kind: l.kind, label: nameOf(l), at }] : []
++      })
++      const figures = [...pills(m), ...(running.length + m.done > 0 ? [agentsPill(running.length, m.done)] : []), ...(hasMore ? morePills(m, elapsed(m.busyMs), resets) : [])]
++      const agents = m.agentsOpen ? running.map(([id, a]) => agentPill(id, a.type, family(a.model))) : []
++      const ui = { Box, Text }
++      const row = (key: string, list: Pill[]) => {
++        const atRight = nearRight(list, e.props.bodyColumns, TIP_COLUMNS)
++        return (
++          <Box key={key} flexDirection="row" flexWrap="wrap" gap="xs">
++            {list.map(p => withTip(ui, p.key, <Svg key={p.key} source={p.source} alt={p.alt} />, p.tip, 'below', atRight.has(p.key)))}
++          </Box>
++        )
++      }
++      return (
++        <Box flexDirection="column">
++          <Box key="band" flexDirection="column" gap="sm">
++            {row('pills', figures)}
++            {agents.length > 0 ? row('agents-row', agents) : null}
++            <Box key="controls" flexDirection="row" flexWrap="wrap" gap="xs">
++              {ponytail ? withTip(ui, 'level', level(undefined, l => `Level · ${l}`), 'Ponytail: how hard Claude aims for the smallest change. Off stops it.', 'above') : null}
++              {actions.length > 0 ? withTip(ui, 'actions', menu(undefined, 'Actions'), `Run a command now: ${actions.map(a => a.label).join(', ')}.`, 'above') : null}
++              {memoryButton && memory ? withTip(ui, 'memory', memoryButton, memoryTip(memory, hindsight), 'above') : null}
++              {withTip(ui, 'details', details, `${m.details ? 'Hide' : 'Show'} the turns, the agent time and when each quota resets.`, 'above')}
++              {withTip(ui, 'charts', chartsButton, 'Open or close a panel with the context per turn and the tokens per model.', 'above')}
++              {running.length > 0 ? withTip(ui, 'agents', <Button key="agents" label={m.agentsOpen ? 'Hide agents' : 'Agents'} onPress={() => toggle($, 'agentsOpen')} />, `${m.agentsOpen ? 'Hide' : 'List'} the running subagents.`, 'above') : null}
++            </Box>
++          </Box>
++          {below}
++        </Box>
++      )
++    }
++    const tiles: { key: string; label: string; value: string; sub?: string; color?: 'error' | 'warning'; isDim?: boolean }[] = [
++      { key: 'cost', label: 'cost', value: m.costUsd === null ? 'n/a' : `$${m.costUsd.toFixed(2)}`, isDim: m.costUsd === null },
++      { key: 'tokens', label: 'tokens', value: `${short(m.tokens.input + m.tokens.cacheWrite)} in · ${short(m.tokens.output)} out`, sub: `${short(m.tokens.cacheRead)} cached` },
++      { key: 'turns', label: 'turns', value: `${m.turns}` },
++      { key: 'time', label: 'agent time', value: elapsed(m.busyMs) },
++      ...m.limits.map(l => {
++        const tone = quotaTone(l.percentUsed), at = resetAt(l)
++        return { key: `limit-${l.kind}`, label: `${nameOf(l)} quota`, value: `${l.percentUsed}%`, sub: at && `resets ${at}`, color: tone === 'success' ? undefined : tone }
++      }),
++    ]
 +    return (
 +      // The engine's own tree (`below`) refuses to sit under a Box with `width`, so the root has none
 +      <Box flexDirection="column">
-+        {Svg ? (
-+          <Box key="pills" flexDirection="row" flexWrap="wrap" gap="xs">
-+            {pills(m).map(p => <Svg key={p.key} source={p.source} alt={p.alt} />)}
-+          </Box>
-+        ) : null}
 +        <Box key="controls" flexDirection="row" flexWrap="wrap" columnGap={2}>
-+          {Svg ? null : m.contextPercent === null ? (
++          {m.contextPercent === null ? (
 +            <Text key="context" dimColor>context n/a</Text>
 +          ) : (
 +            <Text key="context" tabular color={contextTone(m.contextPercent)}>{`context ${Math.round(m.contextPercent)}%`}</Text>
 +          )}
-+          {m.cache && !Svg ? (
++          {m.cache ? (
 +            <Text key="cache" tabular color={m.cache.isLow ? 'warning' : undefined} dimColor={!m.cache.isLow}>{cacheText(m.cache)}</Text>
 +          ) : null}
-+          {ponytail ? (
-+            <Select key="level" label="Level" options={LEVELS.map(l => ({ value: l, label: l }))} value={active ?? 'off'} onSelect={l => $.command.run({ command: PONYTAIL, args: l })} />
-+          ) : null}
-+          {actions.length > 0 ? (
-+            // value stays '' so the control reads as a menu; picking '…' does nothing
-+            <Select key="actions" label="Actions" options={[{ value: '', label: '…' }, ...actions]} value="" onSelect={v => actions.find(a => a.value === v)?.run()} />
-+          ) : null}
-+          {memoryConfig && memory ? (
-+            <Button key="memory" plain onPress={() => openMemory($, memoryConfig)}>
-+              <Text key="memory-state" color={MEMORY_TONE[memory]} dimColor={!(memory in MEMORY_TONE)}>{`Memory · ${memory}`}</Text>
-+            </Button>
-+          ) : null}
-+          <Button key="details" plain label={m.details ? 'Less' : 'More'} onPress={() => toggle($, 'details')} />
-+          <Button key="charts" plain label="Charts" onPress={() => toggleCharts($)} />
++          {ponytail ? level('Level', l => l) : null}
++          {actions.length > 0 ? menu('Actions', '…') : null}
++          {memoryButton}
++          {details}
++          {chartsButton}
 +        </Box>
-+        {m.details && (m.turns > 0 || m.costUsd) ? (
++        {hasMore ? (
 +          // No width: Desktop shrinks every cell of a sized row to an ellipsis, so the row wraps instead
 +          <Box key="metrics" flexDirection="row" flexWrap="wrap" columnGap={3} rowGap={1}>
 +            {tiles.map(t => (
@@ -594,15 +632,16 @@ index 0000000..a62a9a0
 +}
 diff --git a/hooks/pills.ts b/hooks/pills.ts
 new file mode 100644
-index 0000000..1d596ba
+index 0000000..9bc3f1d
 --- /dev/null
 +++ b/hooks/pills.ts
-@@ -0,0 +1,103 @@
-+import type { Meter } from '../types'
-+import { short } from './charts'
+@@ -0,0 +1,146 @@
++import type { Board, Meter } from '../types'
++import { esc, short } from './charts'
 +
 +// Drawn as SVG, since a Box's fill has square corners and no icon. One drawing per pill, so the row wraps between them
-+export type Pill = { key: string; source: string; alt: string }
++// `tip` says on hover what the figure means
++export type Pill = { key: string; source: string; alt: string; width: number; tip: string }
 +type Tone = 'success' | 'warning' | 'error'
 +type Part = { icon: string } | { dim: string } | { bold: string; isLow?: boolean } | { bar: number; tone: Tone; mark?: number } | { rule: true }
 +
@@ -619,8 +658,12 @@ index 0000000..1d596ba
 +  green: ['#d5e1d2', '#2b4129', '#48853f', '#8fcf85'],
 +  blue: ['#d3d8ed', '#2a3557', '#4059b8', '#93a9f2'],
 +  sand: ['#e4ddc9', '#453b22', '#94731c', '#dcb95c'],
++  slate: ['#dadde1', '#383c42', '#57606a', '#aeb6bf'],
 +} as const
 +const ICON = {
++  clock: '<circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.4"/>',
++  turn: '<path d="M13 8a5 5 0 1 1-1.600-3.700M13.200 2.200v3h-3"/>',
++  agent: '<circle cx="8" cy="5.200" r="2.700"/><path d="M2.800 13.500q.6-3.800 5.200-3.800t5.200 3.800"/>',
 +  gauge: '<path d="M2.5 11.5a6 6 0 1 1 11 0M8 9.5l2.6-3.2"/>',
 +  bolt: '<path d="M8.8 2 3.8 9h3.7l-.6 5 5.3-7.2H8.3z"/>',
 +  week: '<rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M2.5 6.8h11M5.5 2v2.6M10.5 2v2.6"/>',
@@ -632,7 +675,7 @@ index 0000000..1d596ba
 +const H = 26, CH = 7.2, BAR = 44
 +const widthOf = (p: Part) => ('icon' in p ? 14 : 'bar' in p ? BAR : 'rule' in p ? 1 : ('dim' in p ? p.dim : p.bold).length * CH)
 +
-+function pill(key: string, alt: string, tint: keyof typeof TINT, parts: Part[]): Pill {
++function pill(key: string, alt: string, tint: keyof typeof TINT, parts: Part[], tip: string): Pill {
 +  const [fill, darkFill, ink, darkInk] = TINT[tint]
 +  let x = 9
 +  const body = parts.map(p => {
@@ -647,12 +690,14 @@ index 0000000..1d596ba
 +    }
 +    const [text, look] = 'dim' in p ? [p.dim, 'd'] : [p.bold, p.isLow ? 'b w' : 'b']
 +    // textLength pins the width, so a fallback font cannot run out of the pill
-+    return `<text class="${look}" x="${at}" y="17" textLength="${(text.length * CH).toFixed(1)}">${text}</text>`
++    return `<text class="${look}" x="${at}" y="17" textLength="${(text.length * CH).toFixed(1)}">${esc(text)}</text>`
 +  })
 +  const w = Math.ceil(x + 3)
 +  return {
 +    key,
 +    alt,
++    width: w,
++    tip,
 +    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${H}" width="${w}" height="${H}" font-family="ui-monospace, Menlo, monospace" font-size="12"><style>
 +.f{fill:${fill}}.i{fill:none;stroke:${ink};stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.d{fill:#4f5754}.b{fill:#171a19;font-weight:700}.w{fill:#8a4b00}.r{fill:#0000002b}.k{fill:#2b302e}.success{fill:#5b9a4c}.warning{fill:#c98a12}.error{fill:#cf4436}
 +@media (prefers-color-scheme: dark){.f{fill:${darkFill}}.i{stroke:${darkInk}}.d{fill:#b9c0bd}.b{fill:#f4f6f5}.w{fill:#ffc35c}.r{fill:#ffffff30}.k{fill:#f0f2f1}.success{fill:#7cc46a}.warning{fill:#e8b04a}.error{fill:#f0796c}}
@@ -664,19 +709,41 @@ index 0000000..1d596ba
 +  return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${minutes % 60}m` : `${minutes}m`
 +}
 +
++// What More adds: the figures the row leaves out. `resets` is each quota's label and reset time
++export function morePills(m: Meter, busy: string, resets: { kind: string; label: string; at: string }[]): Pill[] {
++  const unit = m.turns === 1 ? 'turn' : 'turns'
++  return [
++    pill('turns', `${m.turns} ${unit}`, 'slate', [{ icon: ICON.turn }, { bold: `${m.turns}` }, { dim: unit }], 'Turns finished in this session.'),
++    pill('time', `Agent time ${busy}`, 'slate', [{ icon: ICON.clock }, { bold: busy }], 'How long Claude has worked, over the finished turns.'),
++    ...resets.map(({ kind, label, at }) => pill(`reset-${kind}`, `${label} resets ${at}`, 'violet', [{ icon: ICON.week }, { dim: `${label} resets` }, { bold: at }], `When your ${label} quota starts again.`)),
++  ]
++}
++export const agentsPill = (running: number, done: number): Pill =>
++  pill('agents-count', `Agents: ${running} running, ${done} done`, 'slate', [{ icon: ICON.agent }, { bold: `${running}` }, { dim: 'running' }, { bold: `${done}` }, { dim: 'done' }], 'Subagents: running now, and finished.')
++export const agentPill = (id: string, type: string, model: string): Pill => pill(`agent-${id}`, `${type} on ${model}`, 'slate', [{ icon: ICON.agent }, { dim: type }, { bold: model }], 'A running subagent: its type and its model.')
++export function stepPill(b: Board): Pill {
++  const total = b.steps.length, at = Math.min(b.current + 1, total)
++  const closed = b.steps.filter(s => s.state !== 'todo').length
++  const name = Array.from(b.playbook)
++  return pill('step', `${b.playbook}: step ${at} of ${total}`, 'teal', [{ dim: name.length > 24 ? `${name.slice(0, 23).join('')}…` : b.playbook }, { bar: (100 * closed) / total, tone: 'success' }, { bold: `${at}/${total}` }], `The j-mode playbook Claude is following: ${b.playbook}. ${closed} of ${total} steps are done or skipped.`)
++}
++
 +export function pills(m: Meter): Pill[] {
 +  const out: Pill[] = []
-+  if (m.contextPercent === null) out.push(pill('context', 'Context not known yet', 'blue', [{ dim: 'ctx n/a' }]))
++  if (m.contextPercent === null) out.push(pill('context', 'Context not known yet', 'blue', [{ dim: 'ctx n/a' }], 'How full the context window is. Known after the next reply.'))
 +  else {
 +    const p = Math.round(m.contextPercent)
-+    out.push(pill('context', `Context ${p}% full`, 'blue', [{ dim: 'ctx' }, { bar: p, tone: contextTone(m.contextPercent) }, { bold: `${p}%` }]))
++    out.push(pill('context', `Context ${p}% full`, 'blue', [{ dim: 'ctx' }, { bar: p, tone: contextTone(m.contextPercent) }, { bold: `${p}%` }], `Context window: ${p}% full. Amber from 60%, red from 85%.`))
 +  }
 +  if (m.cache) {
 +    const { minutesLeft, isLow, recacheTokens } = m.cache
 +    const again = recacheTokens === null ? '' : short(recacheTokens)
 +    const parts: Part[] = [{ icon: ICON.bolt }, { bold: minutesLeft > 0 ? `${minutesLeft}m` : 'cold', isLow }]
 +    if (again) parts.push({ dim: again })
-+    out.push(pill('cache', minutesLeft > 0 ? `Prompt cache warm for ${minutesLeft}m` : `Prompt cache cold${again ? `, ${again} tokens to re-cache` : ''}`, 'sand', parts))
++    const tip = minutesLeft > 0
++      ? `Prompt cache: ${minutesLeft}m until it expires. A message sent before then reuses it and costs less.`
++      : `The prompt cache has expired. The next message caches ${again ? `${again} tokens` : 'the conversation'} again.`
++    out.push(pill('cache', minutesLeft > 0 ? `Prompt cache warm for ${minutesLeft}m` : `Prompt cache cold${again ? `, ${again} tokens to re-cache` : ''}`, 'sand', parts, tip))
 +  }
 +  for (const l of m.limits) {
 +    const window = WINDOWS[l.kind]
@@ -690,30 +757,46 @@ index 0000000..1d596ba
 +    const parts: Part[] = [{ icon: isWeek ? ICON.week : ICON.gauge }, { dim: label }, { bar: p, tone: quotaTone(l.percentUsed), mark }, { bold: `${p}%` }]
 +    if (reset) parts.push({ rule: true }, { dim: reset })
 +    const alt = `${label} quota ${p}% used${mark === undefined ? '' : `, ${Math.round(mark * 100)}% of its time passed, resets in ${reset}`}`
-+    out.push(pill(`limit-${l.kind}`, alt, isWeek ? 'violet' : 'teal', parts))
++    const tip = `${label} quota: ${p}% used.${mark === undefined ? '' : ` The mark is the time passed, ${Math.round(mark * 100)}%: a bar beyond it uses the quota faster than it lasts. Resets in ${reset}.`}`
++    out.push(pill(`limit-${l.kind}`, alt, isWeek ? 'violet' : 'teal', parts, tip))
 +  }
 +  const { input, output, cacheRead, cacheWrite } = m.tokens
 +  if (input + output + cacheRead + cacheWrite > 0) {
-+    out.push(pill('input', `${short(input + cacheWrite)} tokens in`, 'rose', [{ icon: ICON.up }, { bold: short(input + cacheWrite) }]))
-+    out.push(pill('output', `${short(output)} tokens out`, 'green', [{ icon: ICON.down }, { bold: short(output) }]))
-+    out.push(pill('cached', `${short(cacheRead)} tokens read from the cache`, 'blue', [{ icon: ICON.layers }, { bold: short(cacheRead) }]))
++    out.push(pill('input', `${short(input + cacheWrite)} tokens in`, 'rose', [{ icon: ICON.up }, { bold: short(input + cacheWrite) }], 'Tokens sent to Claude that were not in the cache, subagents included.'))
++    out.push(pill('output', `${short(output)} tokens out`, 'green', [{ icon: ICON.down }, { bold: short(output) }], 'Tokens Claude wrote, subagents included.'))
++    out.push(pill('cached', `${short(cacheRead)} tokens read from the cache`, 'blue', [{ icon: ICON.layers }, { bold: short(cacheRead) }], 'Tokens read from the prompt cache, which cost less. Subagents included.'))
 +  }
-+  if (m.costUsd !== null) out.push(pill('cost', `Session cost $${m.costUsd.toFixed(2)}`, 'sand', [{ icon: ICON.coin }, { bold: `$${m.costUsd.toFixed(2)}` }]))
++  if (m.costUsd !== null) out.push(pill('cost', `Session cost $${m.costUsd.toFixed(2)}`, 'sand', [{ icon: ICON.coin }, { bold: `$${m.costUsd.toFixed(2)}` }], 'What this session has cost so far. An estimate, not your bill.'))
++  return out
++}
++
++// Which pills of a wrapped row sit too near its right edge for a card that opens rightwards. Desktop counts a column as
++// about 8 px; the row's gap is about 6
++export function nearRight(row: Pill[], columns: number, tipColumns: number): Set<string> {
++  const room = columns * 8, out = new Set<string>()
++  let x = 0
++  for (const p of row) {
++    if (x > 0 && x + p.width > room) x = 0
++    if (x + tipColumns * 8 > room) out.add(p.key)
++    x += p.width + 6
++  }
 +  return out
 +}
 diff --git a/hooks/register.tsx b/hooks/register.tsx
-index 80335ea..64f8586 100644
+index 80335ea..9d7746b 100644
 --- a/hooks/register.tsx
 +++ b/hooks/register.tsx
-@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
+@@ -2,6 +2,9 @@ import { atom, read, update } from 'claude-code'
  import type { EngineInterface, Register } from 'claude-code'
  
  import type { Board, Step } from '../types'
 +import { registerMeter, syncMeter, watchUsage } from './meter'
++import { stepPill } from './pills'
++import { withTip } from './tip'
  
  const board = atom({ plugin: 'jstack', key: 'board' } as const, null)
  const OPS = 'set (playbook, steps), done (index), skip (index, reason), add (text), show'
-@@ -15,7 +16,7 @@ function isStep(x: unknown): x is Step {
+@@ -15,7 +18,7 @@ function isStep(x: unknown): x is Step {
    return typeof s.text === 'string' && typeof s.state === 'string' && STATES.has(s.state) && (s.reason === undefined || typeof s.reason === 'string')
  }
  
@@ -722,7 +805,15 @@ index 80335ea..64f8586 100644
  function toBoard(x: unknown): Board | null {
    if (typeof x !== 'object' || x === null) return null
    const b = x as Record<string, unknown>
-@@ -41,12 +42,14 @@ function rowText(b: Board, columns: number): string {
+@@ -37,16 +40,21 @@ function rowText(b: Board, columns: number): string {
+   const text = step
+     ? `${b.playbook} · step ${b.current + 1}/${b.steps.length} · ${done} done: ${step.text}`
+     : `${b.playbook} · ${b.steps.length}/${b.steps.length} finished · ${done} done`
+-  // Measure and cut by code point, not UTF-16 unit, so a wide character is never split
++  return cut(text, columns)
++}
++// Measure and cut by code point, not UTF-16 unit, so a wide character is never split
++function cut(text: string, columns: number): string {
    const cps = Array.from(text)
    return cps.length > columns ? cps.slice(0, Math.max(0, columns - 1)).join('') + '…' : text
  }
@@ -739,7 +830,7 @@ index 80335ea..64f8586 100644
        return playbook && steps.length && steps.every(s => s !== '')
          ? { op: 'set', playbook, steps }
          : 'set needs playbook (string) and steps (non-empty string array)'
-@@ -77,17 +80,17 @@ function apply(prev: Board | null, op: Op): Board | null {
+@@ -77,17 +85,17 @@ function apply(prev: Board | null, op: Op): Board | null {
    const steps = prev.steps.map((s, i) => (i === op.index - 1 ? { ...s, state: op.op, reason: op.reason } : s))
    return normalize(prev.playbook, steps)
  }
@@ -764,7 +855,7 @@ index 80335ea..64f8586 100644
      await $.tool.register({
        name: 'step',
        description:
-@@ -107,41 +110,52 @@ export const register: Register = on => {
+@@ -107,44 +115,70 @@ export const register: Register = on => {
        },
        isDeferred: false,
      })
@@ -827,7 +918,25 @@ index 80335ea..64f8586 100644
      if (!b || b.steps.length === 0) return next(e)
      const { Box, Text } = $.ui.resolve(e)
      const below = await next(e)
-@@ -153,11 +167,5 @@ export const register: Register = on => {
++    if (e.surface === 'desktop') {
++      const { Svg } = $.ui.resolve(e)
++      const p = stepPill(b)
++      // The widest pill takes about 40 columns
++      const text = cut(b.steps[b.current]?.text ?? 'All steps finished', Math.max(20, e.props.bodyColumns - 40))
++      return (
++        <Box flexDirection="column">
++          <Box key="step-row" flexDirection="row" alignItems="center" gap="sm">
++            {withTip({ Box, Text }, p.key, <Svg key={p.key} source={p.source} alt={p.alt} />, p.tip, 'below')}
++            <Text wrap="truncate-end">{text}</Text>
++          </Box>
++          {below}
++        </Box>
++      )
++    }
+     return (
+       <Box flexDirection="column">
+         <Text color="suggestion" wrap="truncate-end">{rowText(b, e.props.bodyColumns)}</Text>
+@@ -153,11 +187,5 @@ export const register: Register = on => {
      )
    }).catch(($, e, next) => next(e))
  
@@ -840,6 +949,28 @@ index 80335ea..64f8586 100644
 -  }).catch(($, e, next) => next(e))
 +  registerMeter(on)
  }
+diff --git a/hooks/tip.tsx b/hooks/tip.tsx
+new file mode 100644
+index 0000000..5a48867
+--- /dev/null
++++ b/hooks/tip.tsx
+@@ -0,0 +1,16 @@
++import type { ElementTable } from 'claude-code'
++
++export const TIP_COLUMNS = 46
++type Child = ReturnType<ElementTable<'desktop'>['Box']>
++// A card that shows while the pointer is on `child`. Desktop cuts what leaves the band, so the caller picks the side with
++// room. It has a width because a floating Box is otherwise no wider than what it hangs from
++export function withTip({ Box, Text }: Pick<ElementTable<'desktop'>, 'Box' | 'Text'>, key: string, child: Child, tip: string, side: 'above' | 'below', isAtRight = false) {
++  return (
++    <Box key={`tip-${key}`}>
++      {child}
++      <Box position="absolute" {...(side === 'above' ? { bottom: 1.6 } : { top: 1.6 })} {...(isAtRight ? { right: 0 } : { left: 0 })} width={Math.min(TIP_COLUMNS, tip.length + 4)} display="none" hover={{ display: 'flex' }} backgroundColor="#101214" borderStyle="round" borderColor="promptBorder" paddingX={1}>
++        <Text size="caption" color="#f2f2f2">{tip}</Text>
++      </Box>
++    </Box>
++  )
++}
 diff --git a/skills/j-mode/SKILL.md b/skills/j-mode/SKILL.md
 index 38860eb..4521207 100644
 --- a/skills/j-mode/SKILL.md
@@ -1036,10 +1167,10 @@ index 0000000..3ceec74
 +})
 diff --git a/tests/meter-band.test.tsx b/tests/meter-band.test.tsx
 new file mode 100644
-index 0000000..cd96cc1
+index 0000000..a91abd9
 --- /dev/null
 +++ b/tests/meter-band.test.tsx
-@@ -0,0 +1,830 @@
+@@ -0,0 +1,872 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf, SessionUsage } from 'claude-code'
@@ -1137,7 +1268,7 @@ index 0000000..cd96cc1
 +    expect(await ui.find({ type: 'Text', text: /^cost/ })).toBeUndefined()
 +    expect((await ui.find({ key: 'level' }))?.props.value).toBe('full')
 +    const options = (await ui.find({ key: 'actions' }))?.props.options as { label: string }[]
-+    expect(options.map(o => o.label)).toEqual(['…', 'Simplify', 'Review', 'Remember', 'Board', 'Check'])
++    expect(options.map(o => o.label)).toEqual([surface === 'terminal' ? '…' : 'Actions', 'Simplify', 'Review', 'Remember', 'Board', 'Check'])
 +    expect((await ui.find({ key: 'details' }))?.props.label).toBe('More')
 +    expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
 +    await ui.unmount()
@@ -1577,7 +1708,7 @@ index 0000000..cd96cc1
 +  await turn($)
 +  for (const surface of ['terminal', 'desktop'] as const) {
 +    const ui = await mount($, surface)
-+    const metrics = await ui.find({ key: 'metrics' })
++    const metrics = await ui.find({ key: surface === 'terminal' ? 'metrics' : 'pills' })
 +    expect(metrics?.props.flexWrap).toBe('wrap')
 +    expect('width' in (metrics?.props ?? { width: 0 })).toBe(false)
 +    const root = JSON.parse(JSON.stringify(await ui.drawn())) as { children: { children?: unknown[] }[] }
@@ -1801,10 +1932,12 @@ index 0000000..cd96cc1
 +  await start($)
 +  await turn($)
 +  const ui = await mount($, 'desktop')
-+  expect((await tile(ui, 'turns')).text).toEqual(['turns', '1'])
-+  expect((await tile(ui, 'time')).text).toEqual(['agent time', '1m 5s'])
-+  expect((await tile(ui, 'limit-seven_day')).text[0]).toBe('7d quota resets')
-+  for (const gone of ['cost', 'tokens']) expect((await tile(ui, gone)).text).toEqual([])
++  const more = (await alts(ui)).slice(7)
++  expect(more.slice(0, 2)).toEqual(['1 turn', 'Agent time 1m 5s'])
++  expect(more[2]).toMatch(/^5h resets \d{1,2}:\d{2} [AP]M$/)
++  expect(more[3]).toMatch(/^7d resets \w{3} \w{3} \d{2}, \d{1,2}:\d{2} [AP]M$/)
++  await ui.press({ key: 'details' })
++  expect((await alts(ui)).length).toBe(7)
 +})
 +test('the pills say what is missing: no context yet, a cold cache, a quota without a reset', async ($, on) => {
 +  world(on, { usage: { startedAt: 0, context: { window: 200000 }, rateLimits: [{ kind: 'spend_limit', percentUsed: 97 }], promptCache: { isWarm: false, expiresAt: 0, ttl: '1h', recacheTokens: 219982 } } })
@@ -1870,8 +2003,48 @@ index 0000000..cd96cc1
 +  await clock.advance(301 * MIN)
 +  expect((await alts(ui)).some(a => a.startsWith('5h'))).toBe(false)
 +})
++test('in Desktop every control has its chip and every pill and control its hover text, and the terminal has neither', async ($, on) => {
++  world(on, { memory: MEMORY, details: true, spawned: [{ model: 'claude-opus-5-5', agentId: 'a1' }] })
++  await start($)
++  await spawn($)
++  await turn($)
++  const ui = await mount($, 'desktop')
++  for (const b of await ui.findAll({ type: 'Button' })) expect(b.props.plain).toBeUndefined()
++  for (const s of await ui.findAll({ type: 'Select' })) expect(s.props.label).toBeUndefined()
++  const count = async (type: 'Svg' | 'Button' | 'Select') => (await ui.findAll({ type })).length
++  const cards = (await ui.findAll({ type: 'Box' })).filter(b => b.props.display === 'none')
++  expect(cards.length).toBe((await count('Svg')) + (await count('Button')) + (await count('Select')))
++  expect(cards.every(c => c.text.length > 10)).toBe(true)
++  // The kit's lookup leaves `hover` out of the props, so it is counted in the drawing
++  expect(JSON.stringify(await ui.drawn()).split('"hover":{"display":"flex"}').length - 1).toBe(cards.length)
++  expect(await ui.find({ type: 'Text', text: 'Hindsight memory is running on this machine. Press to open its dashboard.' })).toBeDefined()
++  const terminal = await mount($, 'terminal')
++  expect(JSON.stringify(await terminal.drawn()).includes('"hover"')).toBe(false)
++  expect((await terminal.find({ key: 'level' }))?.props.label).toBe('Level')
++})
++test('in Desktop the Agents chip lists the running agents as pills, their type escaped', async ($, on) => {
++  world(on, { spawned: [{ model: 'claude-opus-5-5', agentId: 'a1' }] })
++  await start($)
++  expect(await (await mount($, 'desktop')).find({ key: 'agents' })).toBeUndefined()
++  await spawn($, '<b>&x')
++  const ui = await mount($, 'desktop')
++  expect(await alts(ui)).toContain('Agents: 1 running, 0 done')
++  await ui.press({ key: 'agents' })
++  expect(await source(ui, /^<b>&x on opus/)).toContain('&#60;b&#62;&#38;x')
++  await turn($, { agentId: 'a1' })
++  expect(await ui.find({ key: 'agents' })).toBeUndefined()
++})
++test('a pill near the right edge opens its card leftwards', async ($, on) => {
++  world(on)
++  await start($)
++  await turn($)
++  const ui = await mount($, 'desktop', { ...BAND, bodyColumns: 100 })
++  const cards = (await ui.findAll({ type: 'Box' })).filter(b => b.props.display === 'none')
++  expect(cards[0]?.props.left).toBe(0)
++  expect(cards.find(c => c.text.startsWith('What this session has cost'))?.props.right).toBe(0)
++})
 diff --git a/tests/step-band.test.tsx b/tests/step-band.test.tsx
-index 6fe6129..59ea351 100644
+index 6fe6129..9fd7ec4 100644
 --- a/tests/step-band.test.tsx
 +++ b/tests/step-band.test.tsx
 @@ -7,10 +7,15 @@ const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: fals
@@ -1892,7 +2065,7 @@ index 6fe6129..59ea351 100644
    on('ui.render', () => ({ type: 'Text', props: {}, children: ['below'] }))
    return saved
  }
-@@ -26,7 +31,7 @@ test('session.start registers step upfront', async ($, on) => {
+@@ -26,13 +31,17 @@ test('session.start registers step upfront', async ($, on) => {
    await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
    expect(specs[0]).toMatchObject({ name: 'step', isDeferred: false })
  })
@@ -1901,7 +2074,18 @@ index 6fe6129..59ea351 100644
    const saved = world(on)
    const first = await set($)
    expect(first.result).toBe('Feature\n1. [ ] Name the shape\n2. [ ] Write the test\n3. [ ] Implement')
-@@ -42,7 +47,7 @@ test('set, done and skip draw the row on both surfaces and save the list', async
+   for (const surface of ['terminal', 'desktop'] as const) {
+     const ui = await mount($, surface)
+-    expect(await ui.find({ type: 'Text', text: 'Feature · step 1/3 · 0 done: Name the shape' })).toBeDefined()
++    if (surface === 'terminal') expect(await ui.find({ type: 'Text', text: 'Feature · step 1/3 · 0 done: Name the shape' })).toBeDefined()
++    else {
++      expect((await ui.find({ type: 'Svg' }))?.props.alt).toBe('Feature: step 1 of 3')
++      expect(await ui.find({ type: 'Text', text: 'Name the shape' })).toBeDefined()
++    }
+     expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
+     await ui.unmount()
+   }
+@@ -42,7 +51,7 @@ test('set, done and skip draw the row on both surfaces and save the list', async
    const ui = await mount($, 'terminal')
    expect(await ui.find({ type: 'Text', text: 'Feature · step 3/3 · 1 done: Implement' })).toBeDefined()
    await ui.unmount()
@@ -1910,7 +2094,7 @@ index 6fe6129..59ea351 100644
  })
  test('parallel done calls both land', async ($, on) => {
    world(on)
-@@ -98,26 +103,6 @@ test('the band yields to a survey', async ($, on) => {
+@@ -98,26 +107,6 @@ test('the band yields to a survey', async ($, on) => {
    expect(await ui.find({ type: 'Text', text: /Feature/ })).toBeUndefined()
    expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
  })
@@ -1937,7 +2121,7 @@ index 6fe6129..59ea351 100644
  test('add appends a step and moves current onto it', async ($, on) => {
    world(on)
    await call($, { op: 'set', playbook: 'Feature', steps: ['Only'] })
-@@ -132,23 +117,6 @@ test('a set and a done in one turn answer what they did', async ($, on) => {
+@@ -132,23 +121,6 @@ test('a set and a done in one turn answer what they did', async ($, on) => {
    const shown = (await call($, { op: 'show' })).result as string
    expect(shown.includes('1. [x] Name the shape')).toBe((done.result as string).includes('1. [x] Name the shape'))
  })
@@ -1961,7 +2145,7 @@ index 6fe6129..59ea351 100644
  test('a long row with wide characters is cut at a code point', async ($, on) => {
    world(on)
    await call($, { op: 'set', playbook: 'Feature', steps: ['🐛'.repeat(60)] })
-@@ -156,15 +124,6 @@ test('a long row with wide characters is cut at a code point', async ($, on) =>
+@@ -156,15 +128,6 @@ test('a long row with wide characters is cut at a code point', async ($, on) =>
    const row = await ui.find({ type: 'Text', text: /^Feature/ })
    expect(row?.text.endsWith('🐛…')).toBe(true)
  })
@@ -1977,7 +2161,7 @@ index 6fe6129..59ea351 100644
  test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
    world(on)
    await call($, { op: 'set', playbook: 'F', steps: ['🐛'.repeat(7)] })
-@@ -172,12 +131,55 @@ test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
+@@ -172,12 +135,55 @@ test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
    const row = await ui.find({ type: 'Text', text: /^F/ })
    expect(row?.text).toBe('F · step 1/1 · 0 done: ' + '🐛'.repeat(7))
  })
@@ -2022,7 +2206,7 @@ index 6fe6129..59ea351 100644
 +  expect((await call($, { op: 'show' })).result).toBe('Fea ture\n1. [ ] a [31mred b\n2. [-] Next (skip: not needed)')
 +  for (const surface of ['terminal', 'desktop'] as const) {
 +    const ui = await mount($, surface)
-+    expect(await ui.find({ type: 'Text', text: 'Fea ture · step 1/2 · 0 done: a [31mred b' })).toBeDefined()
++    expect(await ui.find({ type: 'Text', text: surface === 'terminal' ? 'Fea ture · step 1/2 · 0 done: a [31mred b' : 'a [31mred b' })).toBeDefined()
 +    await ui.unmount()
 +  }
 +})
