@@ -89,6 +89,8 @@ async function dropStoredLists($: EngineInterface): Promise<void> {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    // First: a call below that fails ends this hook, and without the timer the cache countdown would stand still
+    watchUsage($)
     await $.tool.register({
       name: 'step',
       description:
@@ -109,12 +111,11 @@ export const register: Register = on => {
       isDeferred: false,
     })
     await syncMeter($, false)
-    watchUsage($)
     void dropStoredLists($).catch(() => undefined)
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // These three reset $.state. The engine brings the list back after a resume or a fork (lasts); the meter is re-read here
+  // These three reset $.state. The engine brings the list and the charts back after a resume or a fork (lasts); the meter is re-read here
   on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, async ($, e, next) => {
     await syncMeter($, e.source === 'clear')
     return next(e)

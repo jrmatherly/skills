@@ -38,7 +38,7 @@ jstack also ships a mod (a hooks module) that draws a band above the prompt. The
 - in the panel that Charts opens and closes, the context fill at the end of each of the last 40 turns, and each model's new input, output and cached input tokens, subagents included (a turn that changed model counts under the one that finished it). Desktop draws charts, a terminal lists the figures
 - a separate row counting running and finished subagents, which expands to one line per agent (type and model)
 
-The context, cache, cost and quota figures are read every 10 seconds, so they move during a turn. Tokens, turns, agent time and the charts are added when a turn ends.
+The context, cache, cost and quota figures are read every 10 seconds, so they move during a turn. Tokens, turns, agent time and the charts are added when a turn ends. The cost covers the whole session, while the token, turn and time tiles start again on a resume.
 
 The step list and the charts are kept with the conversation, so a resume and a fork bring them back, a rewind puts them back as they stood at that point, and `/clear` starts without them. After a compaction the mod restates the step list to the model. The More and agents choices persist through `$.store`. The mod needs Claude Code 2.1.333 or later (`$.state` values kept with the conversation) and was tested on 2.1.358.
 
@@ -46,7 +46,7 @@ What the mod touches:
 
 - **Processes**, each started by a pick or a press: `pnpm check`; macOS `open` on Ponytail's board page and on the memory dashboard; and `uvx` or `uv`, which starts Hindsight's local dashboard, and its daemon when that is down.
 - **Files it reads:** Ponytail's `.ponytail-active` level flag, the session folder's `package.json`, Hindsight's `~/.hindsight/coding-agent.json`, and the dashboard's recorded port.
-- **Network:** when Hindsight's config exists, `/health` on the address it names (this machine, or your own server) when the band draws. The cache countdown redraws an idle band once a minute while the cache is warm. An answer is reused for 30 seconds and a failure for 5, except by draws that overlap or are replaced. While it starts the dashboard, it also asks the dashboard's `/api/health` on this machine. No key is sent.
+- **Network:** when Hindsight's config exists, `/health` on the address it names (this machine, or your own server) when the band draws. An answer is reused for 30 seconds and a failure for 5, except by draws that overlap or are replaced. The cache countdown redraws an idle band once a minute while the cache is warm. While it starts the dashboard, it also asks the dashboard's `/api/health` on this machine. No key is sent.
 - **Models:** none. Its private tool `mcp__jstack__step` costs no model call.
 
 `claude plugin validate plugins/jstack` lists every call it can make.

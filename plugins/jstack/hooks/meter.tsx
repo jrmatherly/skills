@@ -39,17 +39,13 @@ function elapsed(ms: number): string {
   if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
 }
-function clockTime(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const h = d.getHours()
-  return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
-}
 // Only the five-hour window always resets within a day, so any other one needs its date
 function resetText(l: Limit): string | undefined {
-  const time = l.resetsAt ? clockTime(l.resetsAt) : ''
-  if (!time) return undefined
-  return l.kind === 'five_hour' ? `resets ${time}` : `resets ${new Date(l.resetsAt!).toDateString().slice(0, 10)}, ${time}`
+  const d = new Date(l.resetsAt ?? NaN)
+  if (Number.isNaN(d.getTime())) return undefined
+  const h = d.getHours()
+  const time = `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+  return l.kind === 'five_hour' ? `resets ${time}` : `resets ${d.toDateString().slice(0, 10)}, ${time}`
 }
 function toCache(c: SessionPromptCache | undefined, now: number): Cache | null {
   // An expired cache still has its expiresAt; without one nothing was cached, as with caching turned off

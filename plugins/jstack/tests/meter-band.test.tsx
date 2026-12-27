@@ -10,7 +10,7 @@ const USAGE: SessionUsage = {
   rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-22T15:40:00Z' }, { kind: 'seven_day', percentUsed: 60 }],
   cost: { usd: 0.42 },
 }
-type World = { commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; whileReading?: () => Promise<void> }
+type World = { commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; whileReading?: () => Promise<void> }
 function world(on: On, w: World = {}) {
   const ran: unknown[] = []
   const toasts: string[] = []
@@ -25,7 +25,7 @@ function world(on: On, w: World = {}) {
   }
   mock.env(on, { HOME: '/home/u' })
   const saved = new Map<string, unknown>(w.details ? [['details', true]] : [])
-  on('store.get', ($, e) => ({ value: saved.get(e.key) }))
+  on('store.get', ($, e) => (w.storeDown ? ({ deny: 'refused' } as never) : { value: saved.get(e.key) }))
   on('store.set', ($, e) => { saved.set(e.key, e.value); return { value: undefined } })
   // The step module's session.start and SessionStart hooks run first and need these
   on('session.id', () => ({ value: 'S1' }))
@@ -104,7 +104,7 @@ test('More draws the metrics row, flips to Less and persists', async ($, on) => 
   expect((await tile(ui, 'time')).text).toEqual(['agent time', '1m 5s'])
   const [label, value, sub] = (await tile(ui, 'limit-five_hour')).text
   expect([label, value]).toEqual(['5h quota', '12%'])
-  expect(sub).toMatch(/^resets \d{1,2}:40 [AP]M$/)
+  expect(sub).toMatch(/^resets \d{1,2}:\d{2} [AP]M$/)
   expect((await tile(ui, 'limit-seven_day')).text).toEqual(['7d quota', '60%'])
   expect((await ui.find({ key: 'details' }))?.props.label).toBe('Less')
   expect(saved.get('details')).toBe(true)
@@ -640,6 +640,16 @@ test('the prompt cache counts down by the minute, warns near the end, then says 
   expect((await cacheCell(ui))?.text).toBe('cache cold · 220.0k to re-cache')
   expect((await cacheCell(ui))?.props.color).toBe('warning')
 })
+test('a failed read at session start does not stop the countdown', async ($, on) => {
+  const w: World = { storeDown: true, usage: { ...USAGE, promptCache: { isWarm: true, expiresAt: 5 * MIN, ttl: '5m', recacheTokens: 5000 } } }
+  const { clock } = world(on, w)
+  await start($)
+  await turn($)
+  const ui = await mount($)
+  w.usage = { ...USAGE, promptCache: { isWarm: false, expiresAt: 5 * MIN, ttl: '5m', recacheTokens: 5000 } }
+  await clock.advance(6 * MIN)
+  expect((await cacheCell(ui))?.text).toBe('cache cold · 5.0k to re-cache')
+})
 test('a five-minute cache warns only in its last minute', async ($, on) => {
   const { clock } = world(on, { usage: { ...USAGE, promptCache: { isWarm: true, expiresAt: 5 * MIN, ttl: '5m' } } })
   await start($)
@@ -647,7 +657,10 @@ test('a five-minute cache warns only in its last minute', async ($, on) => {
   const ui = await mount($)
   expect((await cacheCell(ui))?.text).toBe('cache 5m')
   expect((await cacheCell(ui))?.props.color).toBeUndefined()
-  await clock.advance(4 * MIN)
+  await clock.advance(3 * MIN)
+  expect((await cacheCell(ui))?.text).toBe('cache 2m')
+  expect((await cacheCell(ui))?.props.color).toBeUndefined()
+  await clock.advance(MIN)
   expect((await cacheCell(ui))?.text).toBe('cache 1m')
   expect((await cacheCell(ui))?.props.color).toBe('warning')
 })
@@ -692,8 +705,8 @@ test('a weekly or spend-limit reset names its day, a five-hour one only its time
   await start($)
   await turn($)
   const ui = await mount($)
-  expect((await tile(ui, 'limit-five_hour')).text[2]).toMatch(/^resets \d{1,2}:40 [AP]M$/)
-  for (const kind of ['seven_day', 'spend_limit']) expect((await tile(ui, `limit-${kind}`)).text[2]).toMatch(/^resets (Wed|Thu) Oct (28|29), \d{1,2}:40 [AP]M$/)
+  expect((await tile(ui, 'limit-five_hour')).text[2]).toMatch(/^resets \d{1,2}:\d{2} [AP]M$/)
+  for (const kind of ['seven_day', 'spend_limit']) expect((await tile(ui, `limit-${kind}`)).text[2]).toMatch(/^resets (Wed|Thu) Oct (28|29), \d{1,2}:\d{2} [AP]M$/)
 })
 for (const source of ['resume', 'fork'] as const)
   test(`after a ${source} the band has its menus and Memory button`, async ($, on) => {

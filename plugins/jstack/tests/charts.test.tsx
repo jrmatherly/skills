@@ -5,7 +5,7 @@ import type { On, RenderPropsOf } from 'claude-code'
 const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 160, scroll: { offset: 0, bodyRows: 10 }, view: {} }
 const START = 'The charts start when a turn ends.'
 function world(on: On) {
-  const w = { percent: 18 as number | undefined, panes: [] as string[], canPlace: true, toasts: [] as string[], kept: [] as unknown[] }
+  const w = { percent: 18 as number | undefined, panes: [] as string[], canPlace: true, isShown: true, toasts: [] as string[], opened: 0, kept: [] as unknown[] }
   mock.env(on, { HOME: '/home/u' })
   mock.store(on)
   mock.clock(on)
@@ -18,8 +18,8 @@ function world(on: On) {
   on('fs.read', () => ({ deny: 'missing' }) as never)
   on('fs.exists', () => ({ value: false }))
   on('turn.complete', () => ({ text: '' }))
-  on('ui.panes', () => ({ value: w.panes.map(id => ({ id })) }) as never)
-  on('ui.open', ($, e) => { w.panes.push(e.id); return { value: { isPlaced: w.canPlace } } as never })
+  on('ui.panes', () => ({ value: w.panes.map(id => ({ id, isShown: w.isShown })) }) as never)
+  on('ui.open', ($, e) => { w.opened++; w.panes.push(e.id); return { value: { isPlaced: w.canPlace } } as never })
   on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.close', ($, e) => { w.panes = w.panes.filter(id => id !== e.id); return { value: undefined } })
   on('state.set', { plugin: 'jstack', key: 'charts' }, ($, e, next) => { w.kept.push(e.lasts); return next(e) })
@@ -41,6 +41,16 @@ test('the Charts button opens the panel, and a second press closes it', async ($
   expect(w.panes).toEqual(['jstack-charts'])
   await band.press({ key: 'charts' })
   expect(w.panes).toEqual([])
+})
+test('a press while the panel is behind another one brings it to the front', async ($, on) => {
+  const w = world(on)
+  await start($)
+  const band = await $.ui.mount({ plugin: 'jstack', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  await band.press({ key: 'charts' })
+  w.isShown = false
+  await band.press({ key: 'charts' })
+  expect(w.opened).toBe(2)
+  expect(w.panes).toEqual(['jstack-charts'])
 })
 test('where no panel can be drawn the button says so and leaves none waiting', async ($, on) => {
   const w = world(on)
@@ -108,6 +118,20 @@ test('desktop draws both charts, with a model name that is markup escaped', asyn
   expect(models).toContain('&#60;b&#62;')
   expect(models!.includes('<b>')).toBe(false)
   expect((context! + models!).includes('NaN')).toBe(false)
+})
+test('forty turns draw forty bars inside the drawing, taller as the context fills, and each figure under its own heading', async ($, on) => {
+  const w = world(on)
+  await start($)
+  for (let i = 1; i <= 40; i++) {
+    w.percent = i * 2
+    await turn($)
+  }
+  const [context, models] = await sources(await pane($, 'desktop'))
+  const bars = [...context!.matchAll(/class="b" d="M([\d.]+) [\d.]+V([\d.]+)/g)].map(b => ({ x: Number(b[1]), top: Number(b[2]) }))
+  expect(bars.length).toBe(40)
+  expect(bars.every((b, i) => i === 0 || (b.x > bars[i - 1]!.x && b.top < bars[i - 1]!.top))).toBe(true)
+  expect(bars.at(-1)!.x < 560).toBe(true)
+  for (const figure of ['60,000 new input', '8,000 output', '120,000 cached input']) expect(models).toContain(`opus-5-5: ${figure} tokens`)
 })
 test('a model name with a control character still draws, and a date is left off the label', async ($, on) => {
   world(on)
