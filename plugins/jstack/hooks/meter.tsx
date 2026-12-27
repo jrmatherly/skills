@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, On } from 'claude-code'
+import type { EngineInterface, On, SessionPromptCache, SessionUsage } from 'claude-code'
 
-import type { Meter } from '../types'
+import type { Cache, Limit, Meter } from '../types'
 
 const EMPTY: Meter = {
   startedAt: null,
@@ -11,6 +11,7 @@ const EMPTY: Meter = {
   busyMs: 0,
   contextPercent: null,
   limits: [],
+  cache: null,
   running: {},
   done: 0,
   commands: [],
@@ -43,6 +44,54 @@ function clockTime(iso: string): string {
   if (Number.isNaN(d.getTime())) return ''
   const h = d.getHours()
   return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+}
+// Only the five-hour window always resets within a day, so any other one needs its date
+function resetText(l: Limit): string | undefined {
+  const time = l.resetsAt ? clockTime(l.resetsAt) : ''
+  if (!time) return undefined
+  return l.kind === 'five_hour' ? `resets ${time}` : `resets ${new Date(l.resetsAt!).toDateString().slice(0, 10)}, ${time}`
+}
+function toCache(c: SessionPromptCache | undefined, now: number): Cache | null {
+  if (!c) return null
+  const minutesLeft = c.isWarm && c.expiresAt !== undefined ? Math.max(0, Math.ceil((c.expiresAt - now) / 60_000)) : 0
+  return { minutesLeft, isLow: minutesLeft <= (c.ttl === '1h' ? 10 : 1), recacheTokens: minutesLeft === 0 ? (c.recacheTokens ?? null) : null }
+}
+function cacheText(c: Cache): string {
+  if (c.minutesLeft > 0) return `cache ${c.minutesLeft}m`
+  return c.recacheTokens === null ? 'cache cold' : `cache cold · ${short(c.recacheTokens)} to re-cache`
+}
+function withUsage(prev: Meter, usage: SessionUsage, now: number): Meter {
+  // Only a change from a known value restarts: the first reading must not drop agents spawned before it
+  const restarted = prev.startedAt !== null && usage.startedAt !== prev.startedAt
+  const m = restarted ? { ...prev, tokens: EMPTY.tokens, turns: 0, busyMs: 0, running: {}, done: 0 } : prev
+  return {
+    ...m,
+    startedAt: usage.startedAt,
+    costUsd: usage.cost?.usd ?? m.costUsd,
+    contextPercent: usage.context.percent ?? m.contextPercent,
+    limits: usage.rateLimits,
+    cache: toCache(usage.promptCache, now),
+  }
+}
+async function readUsage($: EngineInterface): Promise<((m: Meter) => Meter) | null> {
+  try {
+    const [usage, now] = await Promise.all([$.session.usage(), $.clock.now()])
+    return m => withUsage(m, usage, now)
+  } catch {
+    return null
+  }
+}
+async function refresh($: EngineInterface): Promise<void> {
+  const m = await read($, meter)
+  const apply = await readUsage($)
+  // A write redraws the band, and a draw may probe Hindsight, so only a changed figure is written
+  if (!apply || JSON.stringify(apply(m)) === JSON.stringify(m)) return
+  // A /clear during the read has reset startedAt, and this reading is of the session before it
+  await update($, meter, prev => (prev.startedAt === m.startedAt ? apply(prev) : prev))
+}
+// A timer, because session.measure waits for the turn to end. The reading is the engine's own and sends no request
+export function watchUsage($: EngineInterface): void {
+  $.clock.every(10_000, () => void refresh($).catch(() => undefined))
 }
 // `claude-opus-5-5`, `us.anthropic.claude-opus-5-5-v1` and the alias `opus` all read as `opus`
 const family = (model: string) => model.replace(/^.*?claude-/, '').split('-')[0]!
@@ -229,11 +278,9 @@ export async function syncMeter($: EngineInterface, reset: boolean): Promise<voi
 
 export function registerMeter(on: On): void {
   on('turn.complete', async ($, e, next) => {
-    const usage = e.agentId === undefined ? await $.session.usage().catch(() => null) : null
+    const apply = e.agentId === undefined ? await readUsage($) : null
     await update($, meter, prev => {
-      // Only a change from a known value restarts: the first reading must not drop agents spawned in this turn
-      const restarted = usage !== null && typeof usage.startedAt === 'number' && prev.startedAt !== null && usage.startedAt !== prev.startedAt
-      const m = restarted ? { ...prev, tokens: EMPTY.tokens, turns: 0, busyMs: 0, running: {}, done: 0 } : prev
+      const m = apply ? apply(prev) : prev
       const u = e.usage
       const tokens = u
         ? {
@@ -248,9 +295,7 @@ export function registerMeter(on: On): void {
         const { [e.agentId]: _, ...running } = m.running
         return { ...m, tokens, running, done: m.done + 1 }
       }
-      const counted = { ...m, tokens, turns: m.turns + 1, busyMs: m.busyMs + e.durationMs }
-      if (!usage) return counted
-      return { ...counted, startedAt: usage.startedAt, costUsd: usage.cost?.usd ?? m.costUsd, contextPercent: usage.context.percent ?? m.contextPercent, limits: usage.rateLimits }
+      return { ...m, tokens, turns: m.turns + 1, busyMs: m.busyMs + e.durationMs }
     })
     return next(e)
   }).catch(($, e, next) => next(e))
@@ -279,7 +324,7 @@ export function registerMeter(on: On): void {
         key: `limit-${l.kind}`,
         label: QUOTA[l.kind] ?? l.kind,
         value: `${l.percentUsed}%`,
-        sub: l.resetsAt ? `resets ${clockTime(l.resetsAt)}` : undefined,
+        sub: resetText(l),
         color: l.percentUsed >= 95 ? ('error' as const) : l.percentUsed >= 80 ? ('warning' as const) : undefined,
       })),
     ]
@@ -299,6 +344,9 @@ export function registerMeter(on: On): void {
           ) : (
             <Text key="context" tabular color={contextColor(m.contextPercent)}>{`context ${Math.round(m.contextPercent)}%`}</Text>
           )}
+          {m.cache ? (
+            <Text key="cache" tabular color={m.cache.isLow ? 'warning' : undefined} dimColor={!m.cache.isLow}>{cacheText(m.cache)}</Text>
+          ) : null}
           {ponytail ? (
             <Select key="level" label="Level" options={LEVELS.map(l => ({ value: l, label: l }))} value={active ?? 'off'} onSelect={l => $.command.run({ command: PONYTAIL, args: l })} />
           ) : null}

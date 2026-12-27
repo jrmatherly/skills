@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Board, Step } from '../types'
-import { registerMeter, syncMeter } from './meter'
+import { registerMeter, syncMeter, watchUsage } from './meter'
 
 const board = atom({ plugin: 'jstack', key: 'board' } as const, null)
 const OPS = 'set (playbook, steps), done (index), skip (index, reason), add (text), show'
@@ -109,6 +109,7 @@ export const register: Register = on => {
       isDeferred: false,
     })
     await syncMeter($, false)
+    watchUsage($)
     void dropStoredLists($).catch(() => undefined)
     return next(e)
   }).catch(($, e, next) => next(e))

@@ -10,7 +10,7 @@ const USAGE: SessionUsage = {
   rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-22T15:40:00Z' }, { kind: 'seven_day', percentUsed: 60 }],
   cost: { usd: 0.42 },
 }
-type World = { commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean }
+type World = { commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; whileReading?: () => Promise<void> }
 function world(on: On, w: World = {}) {
   const ran: unknown[] = []
   const toasts: string[] = []
@@ -35,7 +35,7 @@ function world(on: On, w: World = {}) {
   on('classic.SessionStart', () => ({}))
   on('command.list', () => ({ value: (w.commands ?? COMMANDS).map(name => ({ name, description: '', source: 'plugin' }) as never) }))
   on('command.run', ($, e) => { ran.push({ command: e.command, args: e.args }); return { text: '' } })
-  on('session.usage', () => ({ value: w.usage ?? USAGE }))
+  on('session.usage', async () => { const value = w.usage ?? USAGE; await w.whileReading?.(); return w.usageDown ? ({ deny: 'refused' } as never) : { value } })
   on('fs.read', ($, e) => (e.path in files ? { value: files[e.path]! } : ({ deny: 'missing' } as never)))
   on('fs.exists', ($, e) => ({ value: e.path in files }))
   on('agent.spawn', () => ({ ...(spawned.shift() ?? { model: 'opus' }) }))
@@ -44,9 +44,12 @@ function world(on: On, w: World = {}) {
   const daemon: { down: boolean; whileLocal?: () => Promise<void>; isReplaced?: boolean; whileAsleep?: () => Promise<void> } = { down: w.daemonDown ?? false }
   let refusals = w.dashboardRefusals ?? 0
   on('http.fetch', async ($, e) => { fetched.push(e.url); if (daemon.isReplaced) return new Promise<never>(() => {}); if (e.url.startsWith('http://127.0.0.1')) await daemon.whileLocal?.(); if (e.url.endsWith('/api/health')) { if (w.dashboardHangs) return new Promise<never>(() => {}); if (refusals-- > 0) return { deny: 'refused' } as never; if (w.dashboardOther) return { value: { status: 404, ok: false, headers: {}, text: '' } } } if (w.daemonHangs) return new Promise<never>(() => {}); return daemon.down ? ({ deny: 'refused' } as never) : { value: { status: 200, ok: true, headers: {}, text: '{}' } } })
-  on('clock.sleep', async () => { await daemon.whileAsleep?.(); return (daemon.isReplaced ? ({ deny: 'the draw was replaced' } as never) : daemon.whileLocal ? new Promise<never>(() => {}) : { value: undefined }) })
-  on('ui.render', () => ({ type: 'Text', props: {}, children: ['below'] }))
-  return { ran, toasts, saved, files, fetched, daemon }
+  // The probes' waits; every other wait is the clock's below
+  on('clock.sleep', { ms: [1000, 2000] }, async () => { await daemon.whileAsleep?.(); return (daemon.isReplaced ? ({ deny: 'the draw was replaced' } as never) : daemon.whileLocal ? new Promise<never>(() => {}) : { value: undefined }) })
+  const draws = { count: 0 }
+  on('ui.render', () => { draws.count++; return { type: 'Text', props: {}, children: ['below'] } })
+  const clock = mock.clock(on)
+  return { ran, toasts, saved, files, fetched, daemon, clock, draws }
 }
 
 const start = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/home/u' })
@@ -370,7 +373,7 @@ test('draws that overlap while the daemon hangs still cache the answer', async (
   // The first draw's wait ends only after a second draw, still waiting, has started its own probe
   daemon.whileAsleep = async () => {
     daemon.whileAsleep = () => new Promise<never>(() => {})
-    void mount($)
+    mount($).catch(() => undefined)
     while (fetched.length < 2) await Promise.resolve()
   }
   await mount($)
@@ -545,6 +548,128 @@ test('the step row draws above the meter, and the band below comes last', async 
   const at = (text: string) => drawn.indexOf(text)
   expect(at('Feature · step 1/1') >= 0 && at('Feature · step 1/1') < at('context 38%') && at('context 38%') < at('$0.42') && at('$0.42') < at('"below"')).toBe(true)
   await ui.unmount()
+})
+// Long enough for the band's timer to have read the figures again
+const TICK = 10_000
+const MIN = 60_000
+test('context, cost and quota move while a turn is still running', async ($, on) => {
+  const usage = { ...USAGE }
+  const { clock } = world(on, { usage, details: true })
+  await start($)
+  const ui = await mount($)
+  await clock.advance(TICK)
+  expect(await ui.find({ type: 'Text', text: 'context 38%' })).toBeDefined()
+  usage.context = { window: 200000, percent: 71 }
+  usage.cost = { usd: 1.5 }
+  usage.rateLimits = [{ kind: 'five_hour', percentUsed: 44 }]
+  await clock.advance(TICK)
+  expect((await ui.find({ type: 'Text', text: 'context 71%' }))?.props.color).toBe('warning')
+  expect((await tile(ui, 'cost')).text).toEqual(['cost', '$1.50'])
+  expect((await tile(ui, 'limit-five_hour')).text).toEqual(['5h quota', '44%'])
+  // Turns are counted when they end, not when the figures are read
+  expect((await tile(ui, 'turns')).text).toEqual(['turns', '0'])
+})
+test('a restart seen by the timer first clears the counters once, and the next turn counts', async ($, on) => {
+  const usage = { ...USAGE }
+  const { clock } = world(on, { usage, details: true })
+  await start($)
+  await turn($)
+  await turn($)
+  usage.startedAt = 99
+  await clock.advance(TICK)
+  const ui = await mount($)
+  expect((await tile(ui, 'turns')).text).toEqual(['turns', '0'])
+  await turn($)
+  expect((await tile(ui, 'turns')).text).toEqual(['turns', '1'])
+})
+test('an unanswered usage read leaves the last figures and the timer going', async ($, on) => {
+  const w: World = { usage: { ...USAGE } }
+  const { clock } = world(on, w)
+  await start($)
+  await turn($)
+  const ui = await mount($)
+  w.usageDown = true
+  w.usage = { ...USAGE, context: { window: 200000, percent: 50 } }
+  await clock.advance(TICK)
+  expect(await ui.find({ type: 'Text', text: 'context 38%' })).toBeDefined()
+  w.usageDown = false
+  await clock.advance(TICK)
+  expect(await ui.find({ type: 'Text', text: 'context 50%' })).toBeDefined()
+})
+// By its text: the kit does not find a Text by key
+async function cacheCell(ui: { find: (q: { type: string; text: RegExp }) => Promise<{ text: string; props: Record<string, unknown> } | undefined> }) {
+  return ui.find({ type: 'Text', text: /^cache/ })
+}
+test('the prompt cache counts down by the minute, warns near the end, then says what a cold one costs', async ($, on) => {
+  const usage: SessionUsage = { ...USAGE, promptCache: { isWarm: true, expiresAt: 60 * MIN, ttl: '1h', recacheTokens: 219982 } }
+  const { clock } = world(on, { usage })
+  await start($)
+  await turn($)
+  const ui = await mount($)
+  expect((await cacheCell(ui))?.text).toBe('cache 60m')
+  expect((await cacheCell(ui))?.props.dimColor).toBe(true)
+  await clock.advance(18 * MIN)
+  expect((await cacheCell(ui))?.text).toBe('cache 42m')
+  await clock.advance(32 * MIN)
+  expect((await cacheCell(ui))?.text).toBe('cache 10m')
+  expect((await cacheCell(ui))?.props.color).toBe('warning')
+  await clock.advance(10 * MIN)
+  usage.promptCache = { ...usage.promptCache!, isWarm: false }
+  await clock.advance(TICK)
+  expect((await cacheCell(ui))?.text).toBe('cache cold · 220.0k to re-cache')
+  expect((await cacheCell(ui))?.props.color).toBe('warning')
+})
+test('a five-minute cache warns only in its last minute', async ($, on) => {
+  const { clock } = world(on, { usage: { ...USAGE, promptCache: { isWarm: true, expiresAt: 5 * MIN, ttl: '5m' } } })
+  await start($)
+  await turn($)
+  const ui = await mount($)
+  expect((await cacheCell(ui))?.text).toBe('cache 5m')
+  expect((await cacheCell(ui))?.props.color).toBeUndefined()
+  await clock.advance(4 * MIN)
+  expect((await cacheCell(ui))?.text).toBe('cache 1m')
+  expect((await cacheCell(ui))?.props.color).toBe('warning')
+})
+test('no cache figure draws nothing, and a cold one of unknown size only says cold', async ($, on) => {
+  const usage: SessionUsage = { ...USAGE }
+  world(on, { usage })
+  await start($)
+  await turn($)
+  const ui = await mount($)
+  expect(await cacheCell(ui)).toBeUndefined()
+  usage.promptCache = { isWarm: false, ttl: '1h' }
+  await turn($)
+  expect((await cacheCell(ui))?.text).toBe('cache cold')
+})
+test('an idle session with a cold cache stops redrawing', async ($, on) => {
+  const { clock, draws } = world(on, { usage: { ...USAGE, promptCache: { isWarm: false, ttl: '1h', recacheTokens: 5000 } } })
+  await start($)
+  await turn($)
+  await mount($)
+  await clock.advance(MIN)
+  const settled = draws.count
+  await clock.advance(60 * MIN)
+  expect(draws.count).toBe(settled)
+})
+test('a reading that a /clear overtakes does not bring the old figures back', async ($, on) => {
+  const w: World = { details: true }
+  const { clock } = world(on, w)
+  await start($)
+  await turn($)
+  w.usage = { ...USAGE, context: { window: 200000, percent: 50 } }
+  w.whileReading = async () => { w.whileReading = undefined; await $.classic.SessionStart({ source: 'clear' }) }
+  await clock.advance(TICK)
+  const ui = await mount($)
+  expect(await ui.find({ type: 'Text', text: '$0.42' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: 'context n/a' })).toBeDefined()
+})
+test('a weekly reset names its day, a five-hour one only its time', async ($, on) => {
+  world(on, { details: true, usage: { ...USAGE, rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-22T15:40:00Z' }, { kind: 'seven_day', percentUsed: 60, resetsAt: '2026-10-28T15:40:00Z' }] } })
+  await start($)
+  await turn($)
+  const ui = await mount($)
+  expect((await tile(ui, 'limit-five_hour')).text[2]).toMatch(/^resets \d{1,2}:40 [AP]M$/)
+  expect((await tile(ui, 'limit-seven_day')).text[2]).toMatch(/^resets (Wed|Thu) Oct (28|29), \d{1,2}:40 [AP]M$/)
 })
 for (const source of ['resume', 'fork'] as const)
   test(`after a ${source} the band has its menus and Memory button`, async ($, on) => {
