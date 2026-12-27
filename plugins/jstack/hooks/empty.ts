@@ -10,6 +10,7 @@ export const EMPTY: Meter = {
   contextPercent: null,
   limits: [],
   cache: null,
+  isStale: false,
   running: {},
   done: 0,
   commands: [],

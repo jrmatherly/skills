@@ -189,3 +189,11 @@ test('session.start clears the lists an older build stored, and nothing else', a
   await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
   expect([...saved.keys()]).toEqual(['details'])
 })
+test('in Desktop the step row stands apart from the band below it', async ($, on) => {
+  world(on)
+  await set($)
+  type Drawn = { props?: Record<string, unknown>; children?: Drawn[] }
+  const holder = (n: Drawn): Drawn | undefined => (n.children?.some(c => c.props?.key === 'step-row') ? n : n.children?.map(holder).find(Boolean))
+  const root = JSON.parse(JSON.stringify(await (await mount($, 'desktop')).drawn())) as Drawn
+  expect(holder(root)?.props?.gap).toBe('sm')
+})

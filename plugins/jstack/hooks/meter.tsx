@@ -63,29 +63,41 @@ function withUsage(prev: Meter, r: Reading): Meter {
     // The engine keeps the last response's windows, so an idle session still holds one that has reset since
     limits: usage.rateLimits.filter(l => !(Date.parse(l.resetsAt ?? '') <= now)).map(l => toLimit(l, r)),
     cache: toCache(usage.promptCache, now),
+    isStale: false,
   }
 }
+// Timer readings that failed since the last good reading, whoever made that one. Not in the meter, where a miss that
+// shows nothing would redraw the band
+let misses = 0
 async function readUsage($: EngineInterface): Promise<Reading | null> {
   try {
     const [usage, now, surfaces] = await Promise.all([$.session.usage(), $.clock.now(), $.session.surfaces()])
+    misses = 0
     return { usage, now, hasPills: surfaces.includes('desktop') }
   } catch {
     return null
   }
 }
-async function refresh($: EngineInterface): Promise<void> {
+// Whether the figures could be read
+async function refresh($: EngineInterface): Promise<boolean> {
   const m = await read($, meter)
   const r = await readUsage($)
-  if (!r) return
+  if (!r) return false
   const apply = (prev: Meter) => withUsage(prev, r)
   // A write redraws the band, and a draw may probe Hindsight, so only a changed figure is written
-  if (JSON.stringify(apply(m)) === JSON.stringify(m)) return
+  if (JSON.stringify(apply(m)) === JSON.stringify(m)) return true
   // A /clear during the read has reset startedAt, and this reading is of the session before it
   await update($, meter, prev => (prev.startedAt === m.startedAt ? apply(prev) : prev))
+  return true
 }
 // A timer, because the countdowns move in an idle session too, where no event fires. The reading is the engine's own and sends no request
 export function watchUsage($: EngineInterface): void {
-  $.clock.every(10_000, () => void refresh($).catch(() => undefined))
+  const tick = async () => {
+    if (!(await refresh($).catch(() => false))) misses++
+    // One or two missed readings are no news
+    if (misses >= 3 && !(await read($, meter)).isStale) await update($, meter, prev => ({ ...prev, isStale: true }))
+  }
+  $.clock.every(10_000, () => void tick().catch(() => undefined))
 }
 // `claude-opus-5-5`, `us.anthropic.claude-opus-5-5-v1` and the alias `opus` all read as `opus`
 const family = (model: string) => model.replace(/^.*?claude-/, '').split('-')[0]!
@@ -93,12 +105,13 @@ async function toggle($: EngineInterface, key: 'details' | 'agentsOpen'): Promis
   const m = await update($, meter, prev => ({ ...prev, [key]: !prev[key] }))
   await $.store.set(key, m[key])
 }
+// Ponytail deletes the file when it is turned off. `n/a` is a file that cannot be read or names no known level
 async function readLevel($: EngineInterface, path: string): Promise<string> {
   try {
     const value = (await $.fs.read(path)).trim()
-    return LEVELS.includes(value) ? value : 'off'
+    return LEVELS.includes(value) ? value : 'n/a'
   } catch {
-    return 'off'
+    return (await $.fs.exists(path).catch(() => true)) ? 'n/a' : 'off'
   }
 }
 async function hasCheckScript($: EngineInterface): Promise<boolean> {
@@ -118,6 +131,16 @@ async function readMemory($: EngineInterface, config: string): Promise<MemoryCon
     return c && typeof c === 'object' && !Array.isArray(c) ? (c as MemoryConfig) : null
   } catch {
     return null
+  }
+}
+// Neither a Select nor a Button reports a pick that rejects, so each action toasts its own failure
+async function runCommand($: EngineInterface, command: string, args?: string): Promise<void> {
+  try {
+    await $.command.run({ command, args })
+  } catch (err) {
+    // A Select shows the pick until the next draw, and a failed one changes nothing that would draw
+    $.ui.invalidate('ui.render')
+    $.ui.toast(`could not run the command: ${err instanceof Error ? err.message : String(err)}`)
   }
 }
 let checking = false
@@ -270,9 +293,10 @@ export async function syncMeter($: EngineInterface, reset: boolean): Promise<voi
   const xdg = (await $.env.get('XDG_CONFIG_HOME')) ?? (home ? `${home}/.config` : null)
   const boardPath = xdg && commands.includes(PONYTAIL) ? `${xdg}/ponytail/band/board.html` : null
   const hindsight = (await $.env.get('HINDSIGHT_CONFIG')) ?? (home ? `${home}/.hindsight/coding-agent.json` : null)
-  const [hasCheck, memoryConfig] = await Promise.all([hasCheckScript($), hindsight && (await $.fs.exists(hindsight)) ? hindsight : null])
-  const details = (await $.store.get('details')) === true
-  const agentsOpen = (await $.store.get('agentsOpen')) === true
+  // Each optional read has its own fallback: one that fails would otherwise take the menus away with it
+  const [hasCheck, memoryConfig] = await Promise.all([hasCheckScript($), hindsight && (await $.fs.exists(hindsight).catch(() => true)) ? hindsight : null])
+  const details = (await $.store.get('details').catch(() => false)) === true
+  const agentsOpen = (await $.store.get('agentsOpen').catch(() => false)) === true
   await update($, meter, prev => ({ ...(reset ? EMPTY : prev), commands, levelPath, boardPath, hasCheck, memoryConfig, details, agentsOpen }))
   // Not on a /clear, where the engine may still answer for the session it ends
   if (!reset) await refresh($).catch(() => undefined)
@@ -350,10 +374,11 @@ export function registerMeter(on: On): void {
     const Svg = e.surface === 'desktop' ? $.ui.resolve(e).Svg : null
     const { boardPath, memoryConfig } = m
     const actions = [
-      ...COMMANDS.filter(c => m.commands.includes(c.command)).map(c => ({ value: c.value, label: c.label, tip: c.tip, run: () => $.command.run({ command: c.command }) })),
+      ...COMMANDS.filter(c => m.commands.includes(c.command)).map(c => ({ value: c.value, label: c.label, tip: c.tip, run: () => runCommand($, c.command) })),
       ...(boardPath ? [{ value: 'board', label: 'Board', tip: "Open Ponytail's task board.", run: () => openBoard($, boardPath) }] : []),
       ...(m.hasCheck ? [{ value: 'check', label: 'Check', tip: 'Run `pnpm check` in this folder.', run: () => check($) }] : []),
     ]
+    const level = active ?? 'off'
     const running = Object.entries(m.running)
     const hasMore = m.details && (m.turns > 0 || Boolean(m.costUsd))
     if (Svg) {
@@ -375,20 +400,15 @@ export function registerMeter(on: On): void {
       const show = (menu: Meter['menu']) => update($, meter, prev => ({ ...prev, menu: prev.menu === menu ? null : menu }))
       const pick = async (run: () => unknown) => {
         await update($, meter, prev => ({ ...prev, menu: null }))
-        try {
-          await run()
-        } catch (err) {
-          $.ui.toast(`could not run the command: ${err instanceof Error ? err.message : String(err)}`)
-        }
+        await run()
       }
-      const level = active ?? 'off'
       return (
         <Box flexDirection="column">
           <Box key="band" flexDirection="column" gap="sm">
             {row('pills', figures)}
             {agents.length > 0 ? row('agents-row', agents) : null}
             <Box key="controls" flexDirection="row" flexWrap="wrap" gap="xs">
-              {ponytail ? control('level', `Level: ${level}`, controlPill('Level', { value: level, isMenu: true, isOn: m.menu === 'level' }), 'Ponytail: how hard Claude aims for the smallest change. Press to choose.', () => show('level')) : null}
+              {ponytail ? control('level', `Level: ${level}`, controlPill('Level', { value: level, isMenu: true, isOn: m.menu === 'level' }), level === 'n/a' ? 'Ponytail: its level file could not be read or names no known level. Press to choose a level.' : 'Ponytail: how hard Claude aims for the smallest change. Press to choose.', () => show('level')) : null}
               {actions.length > 0 ? control('actions', 'Actions', controlPill('Actions', { isMenu: true, isOn: m.menu === 'actions' }), `Press to choose a command to run: ${actions.map(a => a.label).join(', ')}.`, () => show('actions')) : null}
               {memoryConfig && memory ? control('memory', `Memory: ${memory}`, controlPill('Memory', { value: memory, dot: MEMORY_TONE[memory] ?? 'idle' }), memoryTip(memory, hindsight), () => openMemory($, memoryConfig)) : null}
               {control('details', m.details ? 'Less' : 'More', controlPill(m.details ? 'Less' : 'More', { isOn: m.details }), `${m.details ? 'Hide' : 'Show'} the weekly quota, the turns, the agent time and when each quota resets.`, () => toggle($, 'details'))}
@@ -397,7 +417,7 @@ export function registerMeter(on: On): void {
             </Box>
             {m.menu === 'level' && ponytail ? (
               <Box key="level-menu" flexDirection="row" flexWrap="wrap" gap="xs">
-                {LEVELS.map(l => control(`level:${l}`, l, controlPill(l, { isOn: l === level }), l === 'off' ? 'Turn Ponytail off.' : `Set Ponytail to ${l}.`, () => pick(() => $.command.run({ command: PONYTAIL, args: l }))))}
+                {LEVELS.map(l => control(`level:${l}`, l, controlPill(l, { isOn: l === level }), l === 'off' ? 'Turn Ponytail off.' : `Set Ponytail to ${l}.`, () => pick(() => runCommand($, PONYTAIL, l))))}
               </Box>
             ) : null}
             {m.menu === 'actions' && actions.length > 0 ? (
@@ -432,12 +452,13 @@ export function registerMeter(on: On): void {
           {m.cache ? (
             <Text key="cache" tabular color={m.cache.isLow ? 'warning' : undefined} dimColor={!m.cache.isLow}>{cacheText(m.cache)}</Text>
           ) : null}
+          {m.isStale ? <Text key="stale" color="warning">not updating</Text> : null}
           {ponytail ? (
-            <Select key="level" label="Level" options={LEVELS.map(l => ({ value: l, label: l }))} value={active ?? 'off'} onSelect={l => $.command.run({ command: PONYTAIL, args: l })} />
+            <Select key="level" label="Level" options={(level === 'n/a' ? [level, ...LEVELS] : LEVELS).map(l => ({ value: l, label: l }))} value={level} onSelect={l => { if (l !== 'n/a') void runCommand($, PONYTAIL, l) }} />
           ) : null}
           {actions.length > 0 ? (
             // value stays '' so the control reads as a menu; picking '…' does nothing
-            <Select key="actions" label="Actions" options={[{ value: '', label: '…' }, ...actions.map(a => ({ value: a.value, label: a.label }))]} value="" onSelect={v => actions.find(a => a.value === v)?.run()} />
+            <Select key="actions" label="Actions" options={[{ value: '', label: '…' }, ...actions.map(a => ({ value: a.value, label: a.label }))]} value="" onSelect={v => void actions.find(a => a.value === v)?.run()} />
           ) : null}
           {memoryConfig && memory ? (
             <Button key="memory" plain onPress={() => openMemory($, memoryConfig)}>

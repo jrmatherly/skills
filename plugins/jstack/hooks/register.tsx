@@ -169,7 +169,7 @@ export const register: Register = on => {
       // The widest pill takes about 40 columns
       const text = cut(b.steps[b.current]?.text ?? 'All steps finished', Math.max(20, e.props.bodyColumns - 40))
       return (
-        <Box flexDirection="column">
+        <Box flexDirection="column" gap="sm">
           <Box key="step-row" flexDirection="row" alignItems="center" gap="sm">
             {withTip({ Box, Text }, p.key, <Svg key={p.key} source={p.source} alt={p.alt} />, p.tip)}
             <Text wrap="truncate-end">{text}</Text>

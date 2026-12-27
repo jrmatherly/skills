@@ -17,6 +17,8 @@ export type Meter = {
   contextPercent: number | null
   limits: Limit[]
   cache: Cache | null
+  // The timer's last few readings failed, so the cost, context, limits and cache may be out of date
+  isStale: boolean
   // agentId to model and agent type, for the subagents still running
   running: Record<string, { model: string; type: string }>
   done: number
