@@ -4,8 +4,10 @@ export type Board = { playbook: string; steps: Step[]; current: number }
 
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
+// The main conversation's prompt cache. Whole minutes, so an idle band redraws once a minute; 0 is a cold one
+export type Cache = { minutesLeft: number; isLow: boolean; recacheTokens: number | null }
 export type Meter = {
-  // SessionUsage.startedAt of the last main turn; a new value means the engine restarted the count
+  // SessionUsage.startedAt as last read; a new value means the engine restarted the count
   startedAt: number | null
   costUsd: number | null
   tokens: Tokens
@@ -13,6 +15,7 @@ export type Meter = {
   busyMs: number
   contextPercent: number | null
   limits: Limit[]
+  cache: Cache | null
   // agentId to model and agent type, for the subagents still running
   running: Record<string, { model: string; type: string }>
   done: number
@@ -29,8 +32,15 @@ export type Meter = {
   agentsOpen: boolean
 }
 
+// Percent of the context window at the end of each main turn, oldest first; the last reading in tokens; and each model's tokens
+export type Charts = {
+  turns: number[]
+  context: { tokens: number; window: number } | null
+  models: Record<string, { fresh: number; output: number; cached: number }>
+}
+
 declare module 'claude-code' {
   interface PluginState {
-    jstack: { board: Board | null; meter: Meter }
+    jstack: { board: Board | null; meter: Meter; charts: Shaped<Charts> }
   }
 }

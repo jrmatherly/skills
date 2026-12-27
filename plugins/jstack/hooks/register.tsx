@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Board, Step } from '../types'
-import { registerMeter, syncMeter } from './meter'
+import { registerMeter, syncMeter, watchUsage } from './meter'
 
 const board = atom({ plugin: 'jstack', key: 'board' } as const, null)
 const OPS = 'set (playbook, steps), done (index), skip (index, reason), add (text), show'
@@ -89,6 +89,8 @@ async function dropStoredLists($: EngineInterface): Promise<void> {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    // First: a call below that fails ends this hook, and without the timer the cache countdown would stand still
+    watchUsage($)
     await $.tool.register({
       name: 'step',
       description:
@@ -113,7 +115,7 @@ export const register: Register = on => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  // These three reset $.state. The engine brings the list back after a resume or a fork (lasts); the meter is re-read here
+  // These three reset $.state. The engine brings the list and the charts back after a resume or a fork (lasts); the meter is re-read here
   on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, async ($, e, next) => {
     await syncMeter($, e.source === 'clear')
     return next(e)
