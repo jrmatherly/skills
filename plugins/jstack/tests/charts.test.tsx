@@ -3,7 +3,7 @@ import type { Engine } from 'claude-code/testing'
 import type { On, RenderPropsOf } from 'claude-code'
 
 const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 160, scroll: { offset: 0, bodyRows: 10 }, view: {} }
-const START = 'The charts start when a turn ends.'
+const START = 'The charts start with the first reply.'
 function world(on: On) {
   const w = { percent: 18 as number | undefined, panes: [] as string[], canPlace: true, isShown: true, toasts: [] as string[], opened: 0, kept: [] as unknown[] }
   mock.env(on, { HOME: '/home/u' })
@@ -66,8 +66,8 @@ test('during the first turn the panel draws the context so far', async ($, on) =
   world(on)
   await start($)
   const ui = await pane($, 'desktop')
-  expect(await lines(ui)).toContain('18% full so far')
-  expect((await sources(ui))[0]).toContain('18%')
+  expect((await lines(ui)).slice(0, 2)).toEqual(['Context so far', '18% full'])
+  expect((await sources(ui))[0]).toContain('So far: 18%')
 })
 test('before any reading the panel says when it starts', async ($, on) => {
   world(on).percent = undefined

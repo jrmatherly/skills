@@ -39,7 +39,7 @@ export function registerBand(on: On, cfg: Config): void {
       return (
         <Box flexDirection="row" flexWrap="wrap" gap="xs">
           {button('prompts', 'Prompts', chip('Prompts'), 'Open your saved prompts.', open('prompts'))}
-          {button('clippings', `Clippings ${clips}`, chip('Clippings', `${clips}`), 'Open the text you have kept. Right-click text in the chat to keep more.', open('clippings'))}
+          {button('clippings', `Clippings ${clips}`, chip('Clippings', `${clips}`), 'Open the text you have kept. To keep more, select text in the chat, right-click it and choose Save to clippings.', open('clippings'))}
           {fits.map(t => button(`top:${t.id}`, nameOf(t), chip(nameOf(t)), `Put the saved prompt ${t.name} in the box.${t.takesText ? ' It asks for your text first.' : ''}`, () => usePrompt($, cfg, t.id, false)))}
         </Box>
       )

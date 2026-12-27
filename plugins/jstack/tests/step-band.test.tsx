@@ -50,6 +50,8 @@ test('set, done and skip draw the row on both surfaces, and the list stays out o
   expect(skipped.result).toContain('2. [-] Write the test (skip: covered by the existing suite)')
   const ui = await mount($, 'terminal')
   expect(await ui.find({ type: 'Text', text: 'Feature · step 3/3 · 1 done: Implement' })).toBeDefined()
+  // Two of three closed: 29.3 of the gauge's 44
+  expect(String((await (await mount($, 'desktop')).find({ type: 'Svg' }))?.props.source)).toMatch(/width="29.3".*>3\/3<\/text>/)
   await ui.unmount()
   expect([...saved.keys()]).toEqual([])
 })

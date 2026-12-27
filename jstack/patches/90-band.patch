@@ -1,9 +1,9 @@
 diff --git a/hooks/charts.tsx b/hooks/charts.tsx
 new file mode 100644
-index 0000000..cb1ea1a
+index 0000000..f847d3f
 --- /dev/null
 +++ b/hooks/charts.tsx
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,128 @@
 +import { atom, read, update } from 'claude-code'
 +import type { EngineInterface, On, SessionUsage, TurnUsage } from 'claude-code'
 +
@@ -20,7 +20,6 @@ index 0000000..cb1ea1a
 +// A control character makes the engine refuse the whole band, and a line break splits the row
 +export const clean = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim()
 +export const esc = (s: string) => s.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
-+// A control character makes the engine refuse the whole panel
 +const nameOf = (model: string) => model.replace(/\p{Cc}+/gu, ' ').replace(/^.*?claude-/, '')
 +
 +// The turn's own figures. usage is null for a subagent's turn, whose context is not the main one
@@ -58,7 +57,7 @@ index 0000000..cb1ea1a
 +}
 +
 +const W = 560
-+// Given to the Svg too: without one, Desktop fits an interactive drawing into 150 px
++// Given to the Svg too: without one Desktop drew these about 150 px high, whatever the types say of the markup's own height
 +const CONTEXT_H = 212
 +const modelsHeight = (rows: number) => 48 + rows * 28
 +// The drawing has its own surface, so its inks stay readable when the app's theme and the system's differ
@@ -68,7 +67,7 @@ index 0000000..cb1ea1a
 +@media (prefers-color-scheme: dark){.s{fill:#191919}.t{fill:#efefef}.m{fill:#9c9c9c}.b{fill:#338ced}.g{stroke:#303030}.a{stroke:#474747}.r{stroke:#9c9c9c}.o{stroke:#191919}.h:hover{fill:#efefef1f}}
 +</style><rect class="s" width="${W}" height="${h}" rx="8"/>${body}</svg>`
 +
-+function contextChart(turns: number[]): string {
++function contextChart(turns: number[], newest: string): string {
 +  const top = 24, base = 184, left = 44, right = W - 16
 +  const y = (p: number) => base - ((base - top) * Math.min(100, p)) / 100
 +  const slot = (right - left) / Math.max(turns.length, 12)
@@ -83,9 +82,9 @@ index 0000000..cb1ea1a
 +  const label = turns.length < 6 ? `x="${right}" text-anchor="end"` : `x="${left + 4}"`
 +  const limit = `<line class="r" x1="${left}" x2="${right}" y1="${y(85)}" y2="${y(85)}" stroke-width="1.5" stroke-dasharray="6 4"/><text class="m o" ${label} y="${y(85) - 5}">nearly full, 85%</text>`
 +  const now = `<text class="t o" x="${left + slot * (last + 0.5)}" y="${y(turns[last]!) - 6}" text-anchor="middle" font-weight="600">${turns[last]}%</text>`
-+  const hits = turns.map((p, i) => `<rect class="h" x="${left + slot * i}" y="${top}" width="${slot}" height="${base - top}"><title>${i === last ? 'Latest turn' : last - i === 1 ? '1 turn ago' : `${last - i} turns ago`}: ${p}%</title></rect>`)
++  const hits = turns.map((p, i) => `<rect class="h" x="${left + slot * i}" y="${top}" width="${slot}" height="${base - top}"><title>${i === last ? newest : last - i === 1 ? '1 turn ago' : `${last - i} turns ago`}: ${p}%</title></rect>`)
 +  // Under the last bar, which is far from the right edge early in a session; `older` needs room beside it
-+  const ends = `${turns.length < 4 ? '' : `<text class="m" x="${left}" y="203">older</text>`}<text class="m" x="${Math.max(left + 60, left + slot * turns.length)}" y="203" text-anchor="end">latest turn</text>`
++  const ends = `${turns.length < 4 ? '' : `<text class="m" x="${left}" y="203">older</text>`}<text class="m" x="${Math.max(left + 60, left + slot * turns.length)}" y="203" text-anchor="end">${newest.toLowerCase()}</text>`
 +  return svg(CONTEXT_H, [...grid, ...bars, limit, now, ...hits, ends].join(''))
 +}
 +type Row = [name: string, fresh: number, output: number, cached: number]
@@ -117,14 +116,14 @@ index 0000000..cb1ea1a
 +    const rows = Object.entries(models)
 +      .map(([model, t]): Row => [nameOf(model), t.fresh, t.output, t.cached])
 +      .sort((a, b) => b[1] + b[2] + b[3] - a[1] - a[2] - a[3])
-+    if (turns.length === 0 && rows.length === 0) return <Text dimColor>The charts start when a turn ends.</Text>
-+    const now = early !== null ? `${early}% full so far` : turns.length === 0 ? 'No reading yet' : `${turns.at(-1)}% full at the last turn${context ? `: ${short(context.tokens)} of ${short(context.window)} tokens` : ''}`
++    if (turns.length === 0 && rows.length === 0) return <Text dimColor>The charts start with the first reply.</Text>
++    const now = early !== null ? `${early}% full` : turns.length === 0 ? 'No reading yet' : `${turns.at(-1)}% full at the last turn${context ? `: ${short(context.tokens)} of ${short(context.window)} tokens` : ''}`
 +    const lines = rows.map(([name, fresh, output, cached]) => `${name}: ${short(fresh)} new, ${short(output)} out, ${short(cached)} cached`)
 +    return (
 +      <Box flexDirection="column">
-+        <Text weight="semibold">Context at the end of each turn</Text>
++        <Text weight="semibold">{early === null ? 'Context at the end of each turn' : 'Context so far'}</Text>
 +        <Text dimColor>{now}</Text>
-+        {turns.length === 0 ? null : Svg ? <Svg key="context" height={CONTEXT_H} source={contextChart(turns)} alt={`Context per turn, oldest first: ${turns.map(p => `${p}%`).join(', ')}`} isInteractive /> : <Text>{turns.map(p => `${p}%`).join(' ')}</Text>}
++        {turns.length === 0 ? null : Svg ? <Svg key="context" height={CONTEXT_H} source={contextChart(turns, early === null ? 'Latest turn' : 'So far')} alt={`Context per turn, oldest first: ${turns.map(p => `${p}%`).join(', ')}`} isInteractive /> : <Text>{turns.map(p => `${p}%`).join(' ')}</Text>}
 +        {rows.length > 0 ? <Text> </Text> : null}
 +        {rows.length > 0 ? <Text weight="semibold">Tokens by model, subagents included</Text> : null}
 +        {Svg && rows.length > 0 ? <Text dimColor>Each column has its own scale</Text> : null}
@@ -164,10 +163,10 @@ index 0000000..f3c0044
 +}
 diff --git a/hooks/meter.tsx b/hooks/meter.tsx
 new file mode 100644
-index 0000000..fdd1b0e
+index 0000000..2920e94
 --- /dev/null
 +++ b/hooks/meter.tsx
-@@ -0,0 +1,473 @@
+@@ -0,0 +1,480 @@
 +import { atom, read, update } from 'claude-code'
 +import type { EngineInterface, On, SessionPromptCache, SessionUsage, TurnUsage } from 'claude-code'
 +
@@ -253,7 +252,7 @@ index 0000000..fdd1b0e
 +  // A /clear during the read has reset startedAt, and this reading is of the session before it
 +  await update($, meter, prev => (prev.startedAt === m.startedAt ? apply(prev) : prev))
 +}
-+// A timer, because session.measure waits for the turn to end. The reading is the engine's own and sends no request
++// A timer, because the countdowns move in an idle session too, where no event fires. The reading is the engine's own and sends no request
 +export function watchUsage($: EngineInterface): void {
 +  $.clock.every(10_000, () => void refresh($).catch(() => undefined))
 +}
@@ -343,7 +342,7 @@ index 0000000..fdd1b0e
 +}
 +function memoryTip(state: MemoryState, c: MemoryConfig | null): string {
 +  if (state === 'n/a') return 'Hindsight memory: its config file could not be read.'
-+  if (state === 'off') return 'Hindsight memory is switched off. Turn it on with `hindsight-memory on`.'
++  if (state === 'off') return 'Hindsight memory is switched off: `disabled` is set in its config file.'
 +  const where = c && isRemote(c) ? 'your own server' : 'this machine'
 +  const now = state === 'on' ? `Hindsight memory is running on ${where}.` : `Hindsight memory on ${where} does not answer.`
 +  return where === 'this machine' ? `${now} Press to ${state === 'on' ? '' : 'start it and '}open its dashboard.` : now
@@ -454,36 +453,40 @@ index 0000000..fdd1b0e
 +  cacheRead: t.cacheRead + u.cache_read_input_tokens,
 +  cacheWrite: t.cacheWrite + u.cache_creation_input_tokens,
 +})
++// As in refresh: a /clear during a read, so what was read or counted is of the session before it
++const isOver = (startedAt: number | null, now: Meter) => startedAt !== null && now.startedAt !== startedAt
 +// Per request, so the figures move during a turn. The usage is read with it: a restarted count is cleared before the request is added
 +async function countTokens($: EngineInterface, u: TurnUsage): Promise<void> {
 +  const { startedAt } = await read($, meter)
 +  const r = await readUsage($)
 +  await update($, meter, prev => {
-+    // As in refresh: a /clear during the read, so the request and the reading are of the session before it
-+    if (startedAt !== null && prev.startedAt !== startedAt) return prev
++    if (isOver(startedAt, prev)) return prev
 +    const m = r ? withUsage(prev, r) : prev
 +    return { ...m, tokens: plus(m.tokens, u) }
 +  })
 +}
-+// Turns whose requests were counted one by one
-+const counted = new Set<string>()
++const countedTurns = new Set<string>()
 +
 +export function registerMeter(on: On): void {
 +  registerCharts(on)
 +  on('turn.step', async function* ($, e, next) {
 +    const r = yield* next(e)
 +    if (r.usage) {
-+      counted.add(e.turnId)
-+      await countTokens($, r.usage).catch(() => undefined)
++      // Marked only once it is counted: the turn's end makes up for one that was not
++      await countTokens($, r.usage).then(() => countedTurns.add(e.turnId)).catch(() => undefined)
 +    }
 +    return r
 +  })
 +
 +  on('turn.complete', async ($, e, next) => {
++    const { startedAt } = await read($, meter)
 +    const r = e.agentId === undefined ? await readUsage($) : null
++    const turn = { isOver: false }
 +    // The engine hides the requests of a command that this mod's own menu ran as a fork, so its end brings them all
-+    const missed = counted.delete(e.turnId) ? undefined : e.usage
++    const missed = countedTurns.delete(e.turnId) ? undefined : e.usage
 +    await update($, meter, prev => {
++      turn.isOver = isOver(startedAt, prev)
++      if (turn.isOver) return prev
 +      const now = r ? withUsage(prev, r) : prev
 +      const m = missed ? { ...now, tokens: plus(now.tokens, missed) } : now
 +      if (e.agentId !== undefined) {
@@ -493,7 +496,7 @@ index 0000000..fdd1b0e
 +      }
 +      return { ...m, turns: m.turns + 1, busyMs: m.busyMs + e.durationMs }
 +    })
-+    await countTurn($, e.usage, r?.usage ?? null)
++    if (!turn.isOver) await countTurn($, e.usage, r?.usage ?? null)
 +    return next(e)
 +  }).catch(($, e, next) => next(e))
 +
@@ -541,7 +544,11 @@ index 0000000..fdd1b0e
 +      const show = (menu: Meter['menu']) => update($, meter, prev => ({ ...prev, menu: prev.menu === menu ? null : menu }))
 +      const pick = async (run: () => unknown) => {
 +        await update($, meter, prev => ({ ...prev, menu: null }))
-+        await run()
++        try {
++          await run()
++        } catch (err) {
++          $.ui.toast(`could not run the command: ${err instanceof Error ? err.message : String(err)}`)
++        }
 +      }
 +      const level = active ?? 'off'
 +      return (
@@ -610,7 +617,6 @@ index 0000000..fdd1b0e
 +          <Button key="charts" plain label="Charts" onPress={() => toggleCharts($)} />
 +        </Box>
 +        {hasMore ? (
-+          // No width: Desktop shrinks every cell of a sized row to an ellipsis, so the row wraps instead
 +          <Box key="metrics" flexDirection="row" flexWrap="wrap" columnGap={3} rowGap={1}>
 +            {tiles.map(t => (
 +              <Box key={`tile-${t.key}`} flexDirection="column">
@@ -643,22 +649,21 @@ index 0000000..fdd1b0e
 +}
 diff --git a/hooks/pills.ts b/hooks/pills.ts
 new file mode 100644
-index 0000000..3b80f79
+index 0000000..267c2f9
 --- /dev/null
 +++ b/hooks/pills.ts
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,151 @@
 +import type { Board, Meter } from '../types'
 +import { esc, short } from './charts'
 +
 +// Drawn as SVG, since a Box's fill has square corners and no icon. One drawing per pill, so the row wraps between them
-+// `tip` says on hover what the figure means
 +export type Pill = { key: string; source: string; alt: string; tip: string }
 +type Tone = 'success' | 'warning' | 'error'
 +type Part = { icon: string } | { dim: string } | { bold: string; isLow?: boolean } | { bar: number; tone: Tone; mark?: number } | { rule: true }
 +
 +export const contextTone = (percent: number): Tone => (percent >= 85 ? 'error' : percent >= 60 ? 'warning' : 'success')
 +export const quotaTone = (percent: number): Tone => (percent >= 95 ? 'error' : percent >= 80 ? 'warning' : 'success')
-+// The quota windows of a known length. Any other, such as a gateway's spend_limit, has only its percentage
++// The quota windows of a known length. Any other, such as a gateway's spend_limit, gets no mark and no time left
 +export const WINDOWS: Record<string, { label: string; minutes: number }> = { five_hour: { label: '5h', minutes: 300 }, seven_day: { label: '7d', minutes: 10_080 } }
 +
 +// light fill, dark fill, light icon, dark icon
@@ -738,7 +743,7 @@ index 0000000..3b80f79
 +  return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${minutes % 60}m` : `${minutes}m`
 +}
 +
-+// What More adds: the figures the row leaves out. `resets` is each quota's label and reset time
++// What More adds: the figures the row leaves out
 +export function morePills(m: Meter, busy: string, resets: { kind: string; label: string; at: string }[]): Pill[] {
 +  const unit = m.turns === 1 ? 'turn' : 'turns'
 +  return [
@@ -985,7 +990,7 @@ index 0000000..6843cd9
 +  )
 +}
 diff --git a/skills/j-mode/SKILL.md b/skills/j-mode/SKILL.md
-index 38860eb..4521207 100644
+index 38860eb..87db033 100644
 --- a/skills/j-mode/SKILL.md
 +++ b/skills/j-mode/SKILL.md
 @@ -115,6 +115,6 @@ Keep a comment only for a non-obvious *why* the code can't show. Keep it concise
@@ -993,12 +998,12 @@ index 38860eb..4521207 100644
  ## Playbooks
  
 -Match the task to a playbook and open its steps at `playbooks/<title>.md`, with the title in kebab case. Copy its steps into the todolist tool first. When the `mcp__jstack__step` tool is present and you are the main session, not a subagent, mirror the list into it: `op: "set"` with the playbook name and the step texts as you open the todolist, `done` or `skip` with the step number as you go, and `set` again after `/clear` or `/branch`, which empty the band. The todolist stays the record. Large, cross-cutting, or unattended work, or a task no playbook fits, routes to the **figure-it-out** skill.
-+Match the task to a playbook and open its steps at `playbooks/<title>.md`, with the title in kebab case. Copy its steps into the todolist tool first. When the `mcp__jstack__step` tool is present and you are the main session, not a subagent, mirror the list into it: `op: "set"` with the playbook name and the step texts as you open the todolist, `done` or `skip` with the step number as you go, and `set` again after `/clear`, which empties the band. The todolist stays the record. The band also shows the context fill, prompt cache, cost, tokens, quota and the running subagents, so don't restate those figures in the reply. Large, cross-cutting, or unattended work, or a task no playbook fits, routes to the **figure-it-out** skill.
++Match the task to a playbook and open its steps at `playbooks/<title>.md`, with the title in kebab case. Copy its steps into the todolist tool first. When the `mcp__jstack__step` tool is present and you are the main session, not a subagent, mirror the list into it: `op: "set"` with the playbook name and the step texts as you open the todolist, `done` or `skip` with the step number as you go, and `set` again after `/clear`, which empties the band. The todolist stays the record. The band also shows the context fill, prompt cache, cost, tokens, quota and the running subagents, some only with its More on, so don't restate those figures in the reply unless asked. Large, cross-cutting, or unattended work, or a task no playbook fits, routes to the **figure-it-out** skill.
  
  Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
 diff --git a/tests/charts.test.tsx b/tests/charts.test.tsx
 new file mode 100644
-index 0000000..3ceec74
+index 0000000..ef64889
 --- /dev/null
 +++ b/tests/charts.test.tsx
 @@ -0,0 +1,176 @@
@@ -1007,7 +1012,7 @@ index 0000000..3ceec74
 +import type { On, RenderPropsOf } from 'claude-code'
 +
 +const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 160, scroll: { offset: 0, bodyRows: 10 }, view: {} }
-+const START = 'The charts start when a turn ends.'
++const START = 'The charts start with the first reply.'
 +function world(on: On) {
 +  const w = { percent: 18 as number | undefined, panes: [] as string[], canPlace: true, isShown: true, toasts: [] as string[], opened: 0, kept: [] as unknown[] }
 +  mock.env(on, { HOME: '/home/u' })
@@ -1070,8 +1075,8 @@ index 0000000..3ceec74
 +  world(on)
 +  await start($)
 +  const ui = await pane($, 'desktop')
-+  expect(await lines(ui)).toContain('18% full so far')
-+  expect((await sources(ui))[0]).toContain('18%')
++  expect((await lines(ui)).slice(0, 2)).toEqual(['Context so far', '18% full'])
++  expect((await sources(ui))[0]).toContain('So far: 18%')
 +})
 +test('before any reading the panel says when it starts', async ($, on) => {
 +  world(on).percent = undefined
@@ -1180,10 +1185,10 @@ index 0000000..3ceec74
 +})
 diff --git a/tests/meter-band.test.tsx b/tests/meter-band.test.tsx
 new file mode 100644
-index 0000000..60bb294
+index 0000000..02cc03f
 --- /dev/null
 +++ b/tests/meter-band.test.tsx
-@@ -0,0 +1,896 @@
+@@ -0,0 +1,966 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf, SessionUsage } from 'claude-code'
@@ -1196,7 +1201,7 @@ index 0000000..60bb294
 +  rateLimits: [{ kind: 'five_hour', percentUsed: 12, resetsAt: '2026-10-22T15:40:00Z' }, { kind: 'seven_day', percentUsed: 60 }],
 +  cost: { usd: 0.42 },
 +}
-+type World = { surfaces?: ('terminal' | 'desktop')[]; commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; whileReading?: () => Promise<void> }
++type World = { commandFails?: boolean; surfaces?: ('terminal' | 'desktop')[]; commands?: string[]; usage?: SessionUsage; spawned?: { model: string; agentId: string }[]; hasPackage?: boolean; scripts?: string; details?: boolean; board?: boolean; memory?: string; daemonDown?: boolean; daemonHangs?: boolean; dashboardRefusals?: number; dashboardHangs?: boolean; dashboardOther?: boolean; usageDown?: boolean; storeDown?: boolean; whileReading?: () => Promise<void> }
 +function world(on: On, w: World = {}) {
 +  const ran: unknown[] = []
 +  const toasts: string[] = []
@@ -1221,13 +1226,13 @@ index 0000000..60bb294
 +  on('session.cwd', () => ({ value: '/home/u' }))
 +  on('classic.SessionStart', () => ({}))
 +  on('command.list', () => ({ value: (w.commands ?? COMMANDS).map(name => ({ name, description: '', source: 'plugin' }) as never) }))
-+  on('command.run', ($, e) => { ran.push({ command: e.command, args: e.args }); return { text: '' } })
++  on('command.run', ($, e) => { if (w.commandFails) throw new Error('gone'); ran.push({ command: e.command, args: e.args }); return { text: '' } })
 +  on('session.usage', async () => { const value = w.usage ?? USAGE; await w.whileReading?.(); return w.usageDown ? ({ deny: 'refused' } as never) : { value } })
 +  on('fs.read', ($, e) => (e.path in files ? { value: files[e.path]! } : ({ deny: 'missing' } as never)))
 +  on('fs.exists', ($, e) => ({ value: e.path in files }))
 +  on('agent.spawn', () => ({ ...(spawned.shift() ?? { model: 'opus' }) }))
 +  on('turn.complete', () => ({ text: '' }))
-+  on('turn.step', async function* ($, e) { return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: USAGE_1 } as never })
++  on('turn.step', async function* ($, e) { yield CHUNK as never; return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: USAGE_1 } as never })
 +  on('ui.toast', ($, e) => { toasts.push(e.text); return { value: undefined } })
 +  const daemon: { down: boolean; whileLocal?: () => Promise<void>; isReplaced?: boolean; whileAsleep?: () => Promise<void> } = { down: w.daemonDown ?? false }
 +  let refusals = w.dashboardRefusals ?? 0
@@ -1242,9 +1247,12 @@ index 0000000..60bb294
 +
 +const start = ($: Engine) => $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/home/u' })
 +const USAGE_1 = { model: 'claude-opus-5-5', input_tokens: 1000, output_tokens: 200, cache_read_input_tokens: 3000, cache_creation_input_tokens: 0 }
-+// One model request, as the engine streams it
-+async function step($: Engine, extra: Record<string, unknown> = {}): Promise<void> {
-+  for await (const _ of $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-5', messageCount: 1, ...extra } as never)) void _
++const CHUNK = { kind: 'text', index: 0, text: 'hi' }
++// One model request, as the engine streams it; answers the chunks that came through
++async function step($: Engine, extra: Record<string, unknown> = {}): Promise<unknown[]> {
++  const chunks: unknown[] = []
++  for await (const chunk of $.turn.step({ turnId: 't1', index: 0, model: 'claude-opus-5-5', messageCount: 1, ...extra } as never)) chunks.push(chunk)
++  return chunks
 +}
 +const complete = ($: Engine, extra: Record<string, unknown> = {}) =>
 +  $.turn.complete({ answer: '', durationMs: 65000, isAborted: false, reason: 'answer', turnId: 't1', usage: USAGE_1, ...extra } as never)
@@ -2020,11 +2028,15 @@ index 0000000..60bb294
 +  expect(await alts(ui)).toEqual(['Context not known yet'])
 +})
 +test('a quota window shows its time with a clock slightly behind, and goes once it has reset', async ($, on) => {
-+  const { clock } = world(on, { usage: { ...USAGE, rateLimits: [{ kind: 'five_hour', percentUsed: 97, resetsAt: new Date(300 * MIN + 20_000).toISOString() }] } })
++  const usage: SessionUsage = { ...USAGE, rateLimits: [{ kind: 'five_hour', percentUsed: 97, resetsAt: new Date(300 * MIN + 20_000).toISOString() }] }
++  const { clock } = world(on, { usage })
 +  await start($)
 +  const ui = await mount($, 'desktop')
 +  expect(await alts(ui)).toContain('5h quota 97% used, 0% of its time passed, resets in 5h 0m')
-+  await clock.advance(301 * MIN)
++  usage.rateLimits = [{ kind: 'five_hour', percentUsed: 97, resetsAt: new Date(2 * MIN).toISOString() }]
++  await clock.advance(TICK)
++  expect((await alts(ui)).some(a => a.startsWith('5h'))).toBe(true)
++  await clock.advance(2 * MIN)
 +  expect((await alts(ui)).some(a => a.startsWith('5h'))).toBe(false)
 +})
 +test('in Desktop every pill, figure or control, has its hover text, and the terminal has none', async ($, on) => {
@@ -2080,8 +2092,71 @@ index 0000000..60bb294
 +  expect(drawn).toContain('spend quota 9% used')
 +  expect(drawn.some(a => a.startsWith('spend resets '))).toBe(true)
 +})
++test('a turn end that a /clear overtakes adds nothing to the new session', async ($, on) => {
++  const w: World = { details: true }
++  world(on, w)
++  await start($)
++  await turn($)
++  await step($)
++  w.whileReading = async () => { w.whileReading = undefined; await $.classic.SessionStart({ source: 'clear' }) }
++  await complete($)
++  expect(await alts(await mount($, 'desktop'))).toEqual(['Context not known yet'])
++  // The kit's /clear leaves the charts, so they hold the first turn's reading and not a second one
++  expect(await (await $.ui.mount({ plugin: 'jstack', surface: 'terminal', component: 'Pane', requestId: 'jstack-charts', props: {} as never })).find({ type: 'Text', text: '38%' })).toBeDefined()
++})
++test('the reply passes through the token count untouched', async ($, on) => {
++  world(on)
++  await start($)
++  expect(await step($)).toEqual([CHUNK])
++})
++test('a request that could not be counted is made up for when its turn ends', async ($, on) => {
++  let refusals = 0
++  world(on, { details: true })
++  on('state.set', { plugin: 'jstack', key: 'meter' }, ($, e, next) => (refusals-- > 0 ? ({ deny: 'refused' } as never) : next(e)))
++  await start($)
++  refusals = 1
++  await turn($)
++  expect((await tile(await mount($), 'tokens')).text[1]).toBe('1.0k in · 200 out')
++})
++test('the pills draw their figures, gauges, mark and colours', async ($, on) => {
++  world(on, { memory: MEMORY, daemonDown: true, usage: { ...USAGE, context: { window: 200000, percent: 90 }, rateLimits: LIMITS, promptCache: { isWarm: true, expiresAt: 8 * MIN, ttl: '1h' } } })
++  await start($)
++  await turn($)
++  const ui = await mount($, 'desktop')
++  const context = await source(ui, /^Context/)
++  expect(context).toContain('>90%</text>')
++  expect(context).toMatch(/class="error" x="[\d.]+" y="10" width="39.6"/)
++  expect(await source(ui, /^5h/)).toMatch(/class="success" x="[\d.]+" y="10" width="8.8".*class="k"/)
++  expect(await source(ui, /^Prompt cache/)).toMatch(/class="b w"[^>]*>8m</)
++  expect(await source(ui, /^Memory: down/)).toContain('<circle class="warning"')
++})
++test('tokens written to the cache count as tokens in', async ($, on) => {
++  world(on, { details: true })
++  await start($)
++  await complete($, { turnId: 'hidden', usage: { ...USAGE_1, cache_creation_input_tokens: 4000 } })
++  expect((await tile(await mount($), 'tokens')).text[1]).toBe('5.0k in · 200 out')
++  expect(await alts(await mount($, 'desktop'))).toContain('5.0k tokens in')
++})
++test('in Desktop Memory opens its dashboard, and the band yields to a survey', async ($, on) => {
++  world(on, { memory: MEMORY })
++  let runs = 0
++  on('process.run', () => { runs++; return { value: PASS } })
++  await start($)
++  await (await mount($, 'desktop')).press({ key: 'memory' })
++  expect(runs).toBe(2)
++  expect(await (await mount($, 'desktop', { ...BAND, hasSurvey: true })).find({ key: 'details' })).toBeUndefined()
++})
++test('a pick whose command cannot run says so', async ($, on) => {
++  const { toasts } = world(on, { commandFails: true })
++  await start($)
++  const ui = await mount($, 'desktop')
++  await ui.press({ key: 'actions' })
++  await ui.press({ key: 'action:simplify' })
++  expect(toasts.length).toBe(1)
++  expect(toasts[0]).toMatch(/^could not run the command: /)
++})
 diff --git a/tests/step-band.test.tsx b/tests/step-band.test.tsx
-index 6fe6129..9fd7ec4 100644
+index 6fe6129..00c7272 100644
 --- a/tests/step-band.test.tsx
 +++ b/tests/step-band.test.tsx
 @@ -7,10 +7,15 @@ const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: fals
@@ -2122,16 +2197,19 @@ index 6fe6129..9fd7ec4 100644
      expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
      await ui.unmount()
    }
-@@ -42,7 +51,7 @@ test('set, done and skip draw the row on both surfaces and save the list', async
+@@ -41,8 +50,10 @@ test('set, done and skip draw the row on both surfaces and save the list', async
+   expect(skipped.result).toContain('2. [-] Write the test (skip: covered by the existing suite)')
    const ui = await mount($, 'terminal')
    expect(await ui.find({ type: 'Text', text: 'Feature · step 3/3 · 1 done: Implement' })).toBeDefined()
++  // Two of three closed: 29.3 of the gauge's 44
++  expect(String((await (await mount($, 'desktop')).find({ type: 'Svg' }))?.props.source)).toMatch(/width="29.3".*>3\/3<\/text>/)
    await ui.unmount()
 -  expect(saved.get('steps:S1')).toMatchObject({ playbook: 'Feature', current: 2 })
 +  expect([...saved.keys()]).toEqual([])
  })
  test('parallel done calls both land', async ($, on) => {
    world(on)
-@@ -98,26 +107,6 @@ test('the band yields to a survey', async ($, on) => {
+@@ -98,26 +109,6 @@ test('the band yields to a survey', async ($, on) => {
    expect(await ui.find({ type: 'Text', text: /Feature/ })).toBeUndefined()
    expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
  })
@@ -2158,7 +2236,7 @@ index 6fe6129..9fd7ec4 100644
  test('add appends a step and moves current onto it', async ($, on) => {
    world(on)
    await call($, { op: 'set', playbook: 'Feature', steps: ['Only'] })
-@@ -132,23 +121,6 @@ test('a set and a done in one turn answer what they did', async ($, on) => {
+@@ -132,23 +123,6 @@ test('a set and a done in one turn answer what they did', async ($, on) => {
    const shown = (await call($, { op: 'show' })).result as string
    expect(shown.includes('1. [x] Name the shape')).toBe((done.result as string).includes('1. [x] Name the shape'))
  })
@@ -2182,7 +2260,7 @@ index 6fe6129..9fd7ec4 100644
  test('a long row with wide characters is cut at a code point', async ($, on) => {
    world(on)
    await call($, { op: 'set', playbook: 'Feature', steps: ['🐛'.repeat(60)] })
-@@ -156,15 +128,6 @@ test('a long row with wide characters is cut at a code point', async ($, on) =>
+@@ -156,15 +130,6 @@ test('a long row with wide characters is cut at a code point', async ($, on) =>
    const row = await ui.find({ type: 'Text', text: /^Feature/ })
    expect(row?.text.endsWith('🐛…')).toBe(true)
  })
@@ -2198,7 +2276,7 @@ index 6fe6129..9fd7ec4 100644
  test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
    world(on)
    await call($, { op: 'set', playbook: 'F', steps: ['🐛'.repeat(7)] })
-@@ -172,12 +135,55 @@ test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
+@@ -172,12 +137,55 @@ test('a row that fits in bodyColumns code points is not cut', async ($, on) => {
    const row = await ui.find({ type: 'Text', text: /^F/ })
    expect(row?.text).toBe('F · step 1/1 · 0 done: ' + '🐛'.repeat(7))
  })

@@ -83,7 +83,7 @@ async function refresh($: EngineInterface): Promise<void> {
   // A /clear during the read has reset startedAt, and this reading is of the session before it
   await update($, meter, prev => (prev.startedAt === m.startedAt ? apply(prev) : prev))
 }
-// A timer, because session.measure waits for the turn to end. The reading is the engine's own and sends no request
+// A timer, because the countdowns move in an idle session too, where no event fires. The reading is the engine's own and sends no request
 export function watchUsage($: EngineInterface): void {
   $.clock.every(10_000, () => void refresh($).catch(() => undefined))
 }
@@ -173,7 +173,7 @@ async function memoryState($: EngineInterface, signal: AbortSignal, c: MemoryCon
 }
 function memoryTip(state: MemoryState, c: MemoryConfig | null): string {
   if (state === 'n/a') return 'Hindsight memory: its config file could not be read.'
-  if (state === 'off') return 'Hindsight memory is switched off. Turn it on with `hindsight-memory on`.'
+  if (state === 'off') return 'Hindsight memory is switched off: `disabled` is set in its config file.'
   const where = c && isRemote(c) ? 'your own server' : 'this machine'
   const now = state === 'on' ? `Hindsight memory is running on ${where}.` : `Hindsight memory on ${where} does not answer.`
   return where === 'this machine' ? `${now} Press to ${state === 'on' ? '' : 'start it and '}open its dashboard.` : now
@@ -284,36 +284,40 @@ const plus = (t: Tokens, u: TurnUsage): Tokens => ({
   cacheRead: t.cacheRead + u.cache_read_input_tokens,
   cacheWrite: t.cacheWrite + u.cache_creation_input_tokens,
 })
+// As in refresh: a /clear during a read, so what was read or counted is of the session before it
+const isOver = (startedAt: number | null, now: Meter) => startedAt !== null && now.startedAt !== startedAt
 // Per request, so the figures move during a turn. The usage is read with it: a restarted count is cleared before the request is added
 async function countTokens($: EngineInterface, u: TurnUsage): Promise<void> {
   const { startedAt } = await read($, meter)
   const r = await readUsage($)
   await update($, meter, prev => {
-    // As in refresh: a /clear during the read, so the request and the reading are of the session before it
-    if (startedAt !== null && prev.startedAt !== startedAt) return prev
+    if (isOver(startedAt, prev)) return prev
     const m = r ? withUsage(prev, r) : prev
     return { ...m, tokens: plus(m.tokens, u) }
   })
 }
-// Turns whose requests were counted one by one
-const counted = new Set<string>()
+const countedTurns = new Set<string>()
 
 export function registerMeter(on: On): void {
   registerCharts(on)
   on('turn.step', async function* ($, e, next) {
     const r = yield* next(e)
     if (r.usage) {
-      counted.add(e.turnId)
-      await countTokens($, r.usage).catch(() => undefined)
+      // Marked only once it is counted: the turn's end makes up for one that was not
+      await countTokens($, r.usage).then(() => countedTurns.add(e.turnId)).catch(() => undefined)
     }
     return r
   })
 
   on('turn.complete', async ($, e, next) => {
+    const { startedAt } = await read($, meter)
     const r = e.agentId === undefined ? await readUsage($) : null
+    const turn = { isOver: false }
     // The engine hides the requests of a command that this mod's own menu ran as a fork, so its end brings them all
-    const missed = counted.delete(e.turnId) ? undefined : e.usage
+    const missed = countedTurns.delete(e.turnId) ? undefined : e.usage
     await update($, meter, prev => {
+      turn.isOver = isOver(startedAt, prev)
+      if (turn.isOver) return prev
       const now = r ? withUsage(prev, r) : prev
       const m = missed ? { ...now, tokens: plus(now.tokens, missed) } : now
       if (e.agentId !== undefined) {
@@ -323,7 +327,7 @@ export function registerMeter(on: On): void {
       }
       return { ...m, turns: m.turns + 1, busyMs: m.busyMs + e.durationMs }
     })
-    await countTurn($, e.usage, r?.usage ?? null)
+    if (!turn.isOver) await countTurn($, e.usage, r?.usage ?? null)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -371,7 +375,11 @@ export function registerMeter(on: On): void {
       const show = (menu: Meter['menu']) => update($, meter, prev => ({ ...prev, menu: prev.menu === menu ? null : menu }))
       const pick = async (run: () => unknown) => {
         await update($, meter, prev => ({ ...prev, menu: null }))
-        await run()
+        try {
+          await run()
+        } catch (err) {
+          $.ui.toast(`could not run the command: ${err instanceof Error ? err.message : String(err)}`)
+        }
       }
       const level = active ?? 'off'
       return (
@@ -440,7 +448,6 @@ export function registerMeter(on: On): void {
           <Button key="charts" plain label="Charts" onPress={() => toggleCharts($)} />
         </Box>
         {hasMore ? (
-          // No width: Desktop shrinks every cell of a sized row to an ellipsis, so the row wraps instead
           <Box key="metrics" flexDirection="row" flexWrap="wrap" columnGap={3} rowGap={1}>
             {tiles.map(t => (
               <Box key={`tile-${t.key}`} flexDirection="column">

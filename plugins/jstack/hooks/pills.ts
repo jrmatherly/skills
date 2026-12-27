@@ -2,14 +2,13 @@ import type { Board, Meter } from '../types'
 import { esc, short } from './charts'
 
 // Drawn as SVG, since a Box's fill has square corners and no icon. One drawing per pill, so the row wraps between them
-// `tip` says on hover what the figure means
 export type Pill = { key: string; source: string; alt: string; tip: string }
 type Tone = 'success' | 'warning' | 'error'
 type Part = { icon: string } | { dim: string } | { bold: string; isLow?: boolean } | { bar: number; tone: Tone; mark?: number } | { rule: true }
 
 export const contextTone = (percent: number): Tone => (percent >= 85 ? 'error' : percent >= 60 ? 'warning' : 'success')
 export const quotaTone = (percent: number): Tone => (percent >= 95 ? 'error' : percent >= 80 ? 'warning' : 'success')
-// The quota windows of a known length. Any other, such as a gateway's spend_limit, has only its percentage
+// The quota windows of a known length. Any other, such as a gateway's spend_limit, gets no mark and no time left
 export const WINDOWS: Record<string, { label: string; minutes: number }> = { five_hour: { label: '5h', minutes: 300 }, seven_day: { label: '7d', minutes: 10_080 } }
 
 // light fill, dark fill, light icon, dark icon
@@ -89,7 +88,7 @@ function left(minutes: number): string {
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${minutes % 60}m` : `${minutes}m`
 }
 
-// What More adds: the figures the row leaves out. `resets` is each quota's label and reset time
+// What More adds: the figures the row leaves out
 export function morePills(m: Meter, busy: string, resets: { kind: string; label: string; at: string }[]): Pill[] {
   const unit = m.turns === 1 ? 'turn' : 'turns'
   return [
