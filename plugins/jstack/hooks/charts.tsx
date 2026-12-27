@@ -38,8 +38,10 @@ export async function countTurn($: EngineInterface, spent: TurnUsage | undefined
   }, { lasts: 'transcript' })
 }
 export async function toggleCharts($: EngineInterface): Promise<void> {
-  if ((await $.ui.panes()).some(p => p.id === PANE)) await $.ui.close({ id: PANE })
-  else await $.ui.open({ id: PANE, title: 'Charts', closeOnEscape: true })
+  if ((await $.ui.panes()).some(p => p.id === PANE)) return $.ui.close({ id: PANE })
+  if ((await $.ui.open({ id: PANE, title: 'Charts', closeOnEscape: true })).isPlaced) return
+  await $.ui.close({ id: PANE }) // left open, it would appear unasked once an app that draws panels attaches
+  $.ui.toast('the charts cannot be shown here')
 }
 
 const W = 560

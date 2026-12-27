@@ -5,7 +5,7 @@ import type { On, RenderPropsOf } from 'claude-code'
 const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 160, scroll: { offset: 0, bodyRows: 10 }, view: {} }
 const START = 'The charts start when a turn ends.'
 function world(on: On) {
-  const w = { percent: 18 as number | undefined, panes: [] as string[], kept: [] as unknown[] }
+  const w = { percent: 18 as number | undefined, panes: [] as string[], canPlace: true, toasts: [] as string[], kept: [] as unknown[] }
   mock.env(on, { HOME: '/home/u' })
   mock.store(on)
   mock.clock(on)
@@ -19,7 +19,8 @@ function world(on: On) {
   on('fs.exists', () => ({ value: false }))
   on('turn.complete', () => ({ text: '' }))
   on('ui.panes', () => ({ value: w.panes.map(id => ({ id })) }) as never)
-  on('ui.open', ($, e) => { w.panes.push(e.id); return { value: { isPlaced: true } } as never })
+  on('ui.open', ($, e) => { w.panes.push(e.id); return { value: { isPlaced: w.canPlace } } as never })
+  on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
   on('ui.close', ($, e) => { w.panes = w.panes.filter(id => id !== e.id); return { value: undefined } })
   on('state.set', { plugin: 'jstack', key: 'charts' }, ($, e, next) => { w.kept.push(e.lasts); return next(e) })
   on('ui.render', () => ({ type: 'Text', props: {}, children: ['below'] }))
@@ -40,6 +41,15 @@ test('the Charts button opens the panel, and a second press closes it', async ($
   expect(w.panes).toEqual(['jstack-charts'])
   await band.press({ key: 'charts' })
   expect(w.panes).toEqual([])
+})
+test('where no panel can be drawn the button says so and leaves none waiting', async ($, on) => {
+  const w = world(on)
+  w.canPlace = false
+  await start($)
+  const band = await $.ui.mount({ plugin: 'jstack', surface: 'desktop', component: 'AbovePrompt', props: BAND })
+  await band.press({ key: 'charts' })
+  expect(w.panes).toEqual([])
+  expect(w.toasts).toEqual(['the charts cannot be shown here'])
 })
 test('before a turn ends the panel says when it starts', async ($, on) => {
   world(on)
@@ -62,9 +72,11 @@ test('a subagent adds its tokens under its own model, and no context reading', a
   await start($)
   await turn($)
   await turn($, { agentId: 'a1', usage: { model: 'us.anthropic.claude-sonnet-5-5-v1', input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } })
+  await turn($, { agentId: 'a2', usage: { model: 'claude-fable-5-2', input_tokens: 9000, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } })
   const drawn = await lines(await pane($, 'terminal'))
   expect(drawn).toContain('18%')
-  expect(drawn).toContain('sonnet-5-5-v1: 10 new, 20 out, 0 cached')
+  // The model with the most tokens comes first
+  expect(drawn.slice(-3)).toEqual(['fable-5-2: 9.0k new, 1 out, 0 cached', 'opus-5-5: 1.5k new, 200 out, 3.0k cached', 'sonnet-5-5-v1: 10 new, 20 out, 0 cached'])
 })
 test('an interrupted turn with no usage still counts its context, and one with neither changes nothing', async ($, on) => {
   const w = world(on)

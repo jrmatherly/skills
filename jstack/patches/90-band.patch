@@ -1,9 +1,9 @@
 diff --git a/hooks/charts.tsx b/hooks/charts.tsx
 new file mode 100644
-index 0000000..1c9ac9a
+index 0000000..37f3394
 --- /dev/null
 +++ b/hooks/charts.tsx
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,116 @@
 +import { atom, read, update } from 'claude-code'
 +import type { EngineInterface, On, SessionUsage, TurnUsage } from 'claude-code'
 +
@@ -44,8 +44,10 @@ index 0000000..1c9ac9a
 +  }, { lasts: 'transcript' })
 +}
 +export async function toggleCharts($: EngineInterface): Promise<void> {
-+  if ((await $.ui.panes()).some(p => p.id === PANE)) await $.ui.close({ id: PANE })
-+  else await $.ui.open({ id: PANE, title: 'Charts', closeOnEscape: true })
++  if ((await $.ui.panes()).some(p => p.id === PANE)) return $.ui.close({ id: PANE })
++  if ((await $.ui.open({ id: PANE, title: 'Charts', closeOnEscape: true })).isPlaced) return
++  await $.ui.close({ id: PANE }) // left open, it would appear unasked once an app that draws panels attaches
++  $.ui.toast('the charts cannot be shown here')
 +}
 +
 +const W = 560
@@ -663,7 +665,7 @@ index 80335ea..460943d 100644
 +  registerMeter(on)
  }
 diff --git a/skills/j-mode/SKILL.md b/skills/j-mode/SKILL.md
-index 38860eb..e88a2a8 100644
+index 38860eb..4521207 100644
 --- a/skills/j-mode/SKILL.md
 +++ b/skills/j-mode/SKILL.md
 @@ -115,6 +115,6 @@ Keep a comment only for a non-obvious *why* the code can't show. Keep it concise
@@ -671,15 +673,15 @@ index 38860eb..e88a2a8 100644
  ## Playbooks
  
 -Match the task to a playbook and open its steps at `playbooks/<title>.md`, with the title in kebab case. Copy its steps into the todolist tool first. When the `mcp__jstack__step` tool is present and you are the main session, not a subagent, mirror the list into it: `op: "set"` with the playbook name and the step texts as you open the todolist, `done` or `skip` with the step number as you go, and `set` again after `/clear` or `/branch`, which empty the band. The todolist stays the record. Large, cross-cutting, or unattended work, or a task no playbook fits, routes to the **figure-it-out** skill.
-+Match the task to a playbook and open its steps at `playbooks/<title>.md`, with the title in kebab case. Copy its steps into the todolist tool first. When the `mcp__jstack__step` tool is present and you are the main session, not a subagent, mirror the list into it: `op: "set"` with the playbook name and the step texts as you open the todolist, `done` or `skip` with the step number as you go, and `set` again after `/clear`, which empties the band. The todolist stays the record. The band also shows the context fill, cost, tokens, quota and the running subagents, so don't restate those figures in the reply. Large, cross-cutting, or unattended work, or a task no playbook fits, routes to the **figure-it-out** skill.
++Match the task to a playbook and open its steps at `playbooks/<title>.md`, with the title in kebab case. Copy its steps into the todolist tool first. When the `mcp__jstack__step` tool is present and you are the main session, not a subagent, mirror the list into it: `op: "set"` with the playbook name and the step texts as you open the todolist, `done` or `skip` with the step number as you go, and `set` again after `/clear`, which empties the band. The todolist stays the record. The band also shows the context fill, prompt cache, cost, tokens, quota and the running subagents, so don't restate those figures in the reply. Large, cross-cutting, or unattended work, or a task no playbook fits, routes to the **figure-it-out** skill.
  
  Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
 diff --git a/tests/charts.test.tsx b/tests/charts.test.tsx
 new file mode 100644
-index 0000000..1ee021c
+index 0000000..770feeb
 --- /dev/null
 +++ b/tests/charts.test.tsx
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,142 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf } from 'claude-code'
@@ -687,7 +689,7 @@ index 0000000..1ee021c
 +const BAND: RenderPropsOf['AbovePrompt'] = { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 160, scroll: { offset: 0, bodyRows: 10 }, view: {} }
 +const START = 'The charts start when a turn ends.'
 +function world(on: On) {
-+  const w = { percent: 18 as number | undefined, panes: [] as string[], kept: [] as unknown[] }
++  const w = { percent: 18 as number | undefined, panes: [] as string[], canPlace: true, toasts: [] as string[], kept: [] as unknown[] }
 +  mock.env(on, { HOME: '/home/u' })
 +  mock.store(on)
 +  mock.clock(on)
@@ -701,7 +703,8 @@ index 0000000..1ee021c
 +  on('fs.exists', () => ({ value: false }))
 +  on('turn.complete', () => ({ text: '' }))
 +  on('ui.panes', () => ({ value: w.panes.map(id => ({ id })) }) as never)
-+  on('ui.open', ($, e) => { w.panes.push(e.id); return { value: { isPlaced: true } } as never })
++  on('ui.open', ($, e) => { w.panes.push(e.id); return { value: { isPlaced: w.canPlace } } as never })
++  on('ui.toast', ($, e) => { w.toasts.push(e.text); return { value: undefined } })
 +  on('ui.close', ($, e) => { w.panes = w.panes.filter(id => id !== e.id); return { value: undefined } })
 +  on('state.set', { plugin: 'jstack', key: 'charts' }, ($, e, next) => { w.kept.push(e.lasts); return next(e) })
 +  on('ui.render', () => ({ type: 'Text', props: {}, children: ['below'] }))
@@ -722,6 +725,15 @@ index 0000000..1ee021c
 +  expect(w.panes).toEqual(['jstack-charts'])
 +  await band.press({ key: 'charts' })
 +  expect(w.panes).toEqual([])
++})
++test('where no panel can be drawn the button says so and leaves none waiting', async ($, on) => {
++  const w = world(on)
++  w.canPlace = false
++  await start($)
++  const band = await $.ui.mount({ plugin: 'jstack', surface: 'desktop', component: 'AbovePrompt', props: BAND })
++  await band.press({ key: 'charts' })
++  expect(w.panes).toEqual([])
++  expect(w.toasts).toEqual(['the charts cannot be shown here'])
 +})
 +test('before a turn ends the panel says when it starts', async ($, on) => {
 +  world(on)
@@ -744,9 +756,11 @@ index 0000000..1ee021c
 +  await start($)
 +  await turn($)
 +  await turn($, { agentId: 'a1', usage: { model: 'us.anthropic.claude-sonnet-5-5-v1', input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } })
++  await turn($, { agentId: 'a2', usage: { model: 'claude-fable-5-2', input_tokens: 9000, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } })
 +  const drawn = await lines(await pane($, 'terminal'))
 +  expect(drawn).toContain('18%')
-+  expect(drawn).toContain('sonnet-5-5-v1: 10 new, 20 out, 0 cached')
++  // The model with the most tokens comes first
++  expect(drawn.slice(-3)).toEqual(['fable-5-2: 9.0k new, 1 out, 0 cached', 'opus-5-5: 1.5k new, 200 out, 3.0k cached', 'sonnet-5-5-v1: 10 new, 20 out, 0 cached'])
 +})
 +test('an interrupted turn with no usage still counts its context, and one with neither changes nothing', async ($, on) => {
 +  const w = world(on)
@@ -812,10 +826,10 @@ index 0000000..1ee021c
 +})
 diff --git a/tests/meter-band.test.tsx b/tests/meter-band.test.tsx
 new file mode 100644
-index 0000000..2054148
+index 0000000..d1d48b3
 --- /dev/null
 +++ b/tests/meter-band.test.tsx
-@@ -0,0 +1,702 @@
+@@ -0,0 +1,705 @@
 +import { expect, mock, test } from 'claude-code/testing'
 +import type { Engine } from 'claude-code/testing'
 +import type { On, RenderPropsOf, SessionUsage } from 'claude-code'
@@ -1446,7 +1460,10 @@ index 0000000..2054148
 +  expect((await cacheCell(ui))?.props.dimColor).toBe(true)
 +  await clock.advance(18 * MIN)
 +  expect((await cacheCell(ui))?.text).toBe('cache 42m')
-+  await clock.advance(32 * MIN)
++  await clock.advance(31 * MIN)
++  expect((await cacheCell(ui))?.text).toBe('cache 11m')
++  expect((await cacheCell(ui))?.props.color).toBeUndefined()
++  await clock.advance(MIN)
 +  expect((await cacheCell(ui))?.text).toBe('cache 10m')
 +  expect((await cacheCell(ui))?.props.color).toBe('warning')
 +  await clock.advance(10 * MIN)
