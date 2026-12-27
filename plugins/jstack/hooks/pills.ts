@@ -3,7 +3,7 @@ import { esc, short } from './charts'
 
 // Drawn as SVG, since a Box's fill has square corners and no icon. One drawing per pill, so the row wraps between them
 // `tip` says on hover what the figure means
-export type Pill = { key: string; source: string; alt: string; width: number; tip: string }
+export type Pill = { key: string; source: string; alt: string; tip: string }
 type Tone = 'success' | 'warning' | 'error'
 type Part = { icon: string } | { dim: string } | { bold: string; isLow?: boolean } | { bar: number; tone: Tone; mark?: number } | { rule: true }
 
@@ -58,7 +58,6 @@ function pill(key: string, alt: string, tint: keyof typeof TINT, parts: Part[], 
   return {
     key,
     alt,
-    width: w,
     tip,
     source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${H}" width="${w}" height="${H}" font-family="ui-monospace, Menlo, monospace" font-size="12"><style>
 .f{fill:${fill}}.i{fill:none;stroke:${ink};stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.d{fill:#4f5754}.b{fill:#171a19;font-weight:700}.w{fill:#8a4b00}.r{fill:#0000002b}.k{fill:#2b302e}.success{fill:#5b9a4c}.warning{fill:#c98a12}.error{fill:#cf4436}
@@ -66,6 +65,25 @@ function pill(key: string, alt: string, tint: keyof typeof TINT, parts: Part[], 
 </style><rect class="f" width="${w}" height="${H}" rx="13"/>${body.join('')}</svg>`,
   }
 }
+// A control: outlined, where a figure is filled. `isOn` fills it, for what is open or chosen. No fill otherwise, so that
+// Desktop's own highlight under the pointer shows through
+export function controlPill(text: string, { isOn = false, value = '', dot, isMenu = false }: { isOn?: boolean; value?: string; dot?: Tone | 'idle'; isMenu?: boolean } = {}): string {
+  let x = 11
+  const at = (width: number) => { const from = x; x += width + 7; return from }
+  const body = [
+    dot ? `<circle class="${dot}" cx="${at(6) + 3}" cy="13" r="3.5"/>` : '',
+    `<text class="t" x="${at(text.length * CH)}" y="17" textLength="${(text.length * CH).toFixed(1)}">${esc(text)}</text>`,
+    value ? `<text class="v" x="${at(value.length * CH)}" y="17" textLength="${(value.length * CH).toFixed(1)}">${esc(value)}</text>` : '',
+    isMenu ? `<path class="c" d="M${at(7)} ${isOn ? 14.5 : 11.5}l3.500 ${isOn ? -3.5 : 3.5} 3.500 ${isOn ? 3.5 : -3.5}"/>` : '',
+  ]
+  const w = Math.ceil(x + 4)
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${H}" width="${w}" height="${H}" font-family="ui-monospace, Menlo, monospace" font-size="12"><style>
+.o{fill:${isOn ? '#00000017' : 'none'};stroke:#00000040}.t{fill:#262b29}.v{fill:#171a19;font-weight:700}.c{fill:none;stroke:#4f5754;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.success{fill:#3f8a34}.warning{fill:#c98a12}.error{fill:#cf4436}.idle{fill:#8a918e}
+@media (prefers-color-scheme: dark){.o{fill:${isOn ? '#ffffff26' : 'none'};stroke:#ffffff45}.t{fill:#dfe3e1}.v{fill:#f4f6f5}.c{stroke:#b9c0bd}.success{fill:#7cc46a}.warning{fill:#e8b04a}.error{fill:#f0796c}.idle{fill:#8a918e}}
+</style><rect class="o" x=".5" y=".5" width="${w - 1}" height="${H - 1}" rx="12.5"/>${body.join('')}</svg>`
+}
+// The engine's own word goes into markup, so only letters and digits of it do
+export const quotaLabel = (kind: string): string => WINDOWS[kind]?.label ?? kind.replace(/_limit$/, '').replace(/[^a-z0-9]+/gi, ' ').trim()
 function left(minutes: number): string {
   const h = Math.floor(minutes / 60)
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : h ? `${h}h ${minutes % 60}m` : `${minutes}m`
@@ -75,8 +93,8 @@ function left(minutes: number): string {
 export function morePills(m: Meter, busy: string, resets: { kind: string; label: string; at: string }[]): Pill[] {
   const unit = m.turns === 1 ? 'turn' : 'turns'
   return [
-    pill('turns', `${m.turns} ${unit}`, 'slate', [{ icon: ICON.turn }, { bold: `${m.turns}` }, { dim: unit }], 'Turns finished in this session.'),
-    pill('time', `Agent time ${busy}`, 'slate', [{ icon: ICON.clock }, { bold: busy }], 'How long Claude has worked, over the finished turns.'),
+    pill('turns', `${m.turns} ${unit}`, 'slate', [{ icon: ICON.turn }, { bold: `${m.turns}` }, { dim: unit }], 'Turns finished since the session started or was resumed.'),
+    pill('time', `Agent time ${busy}`, 'slate', [{ icon: ICON.clock }, { bold: busy }], 'How long Claude worked in the turns finished since the session started or was resumed.'),
     ...resets.map(({ kind, label, at }) => pill(`reset-${kind}`, `${label} resets ${at}`, 'violet', [{ icon: ICON.week }, { dim: `${label} resets` }, { bold: at }], `When your ${label} quota starts again.`)),
   ]
 }
@@ -90,6 +108,7 @@ export function stepPill(b: Board): Pill {
   return pill('step', `${b.playbook}: step ${at} of ${total}`, 'teal', [{ dim: name.length > 24 ? `${name.slice(0, 23).join('')}…` : b.playbook }, { bar: (100 * closed) / total, tone: 'success' }, { bold: `${at}/${total}` }], `The j-mode playbook Claude is following: ${b.playbook}. ${closed} of ${total} steps are done or skipped.`)
 }
 
+// The weekly quota moves slowly, so it shows only with More
 export function pills(m: Meter): Pill[] {
   const out: Pill[] = []
   if (m.contextPercent === null) out.push(pill('context', 'Context not known yet', 'blue', [{ dim: 'ctx n/a' }], 'How full the context window is. Known after the next reply.'))
@@ -108,9 +127,9 @@ export function pills(m: Meter): Pill[] {
     out.push(pill('cache', minutesLeft > 0 ? `Prompt cache warm for ${minutesLeft}m` : `Prompt cache cold${again ? `, ${again} tokens to re-cache` : ''}`, 'sand', parts, tip))
   }
   for (const l of m.limits) {
+    if (l.kind === 'seven_day' && !m.details) continue
     const window = WINDOWS[l.kind]
-    // The engine's own word goes into markup, so only letters and digits of it do
-    const label = window?.label ?? l.kind.replace(/_limit$/, '').replace(/[^a-z0-9]+/gi, ' ').trim()
+    const label = quotaLabel(l.kind)
     const p = Math.round(l.percentUsed)
     const isWeek = l.kind !== 'five_hour'
     const reset = window && l.minutesLeft !== null ? left(l.minutesLeft) : null
@@ -124,23 +143,10 @@ export function pills(m: Meter): Pill[] {
   }
   const { input, output, cacheRead, cacheWrite } = m.tokens
   if (input + output + cacheRead + cacheWrite > 0) {
-    out.push(pill('input', `${short(input + cacheWrite)} tokens in`, 'rose', [{ icon: ICON.up }, { bold: short(input + cacheWrite) }], 'Tokens sent to Claude that were not in the cache, subagents included.'))
-    out.push(pill('output', `${short(output)} tokens out`, 'green', [{ icon: ICON.down }, { bold: short(output) }], 'Tokens Claude wrote, subagents included.'))
-    out.push(pill('cached', `${short(cacheRead)} tokens read from the cache`, 'blue', [{ icon: ICON.layers }, { bold: short(cacheRead) }], 'Tokens read from the prompt cache, which cost less. Subagents included.'))
+    out.push(pill('input', `${short(input + cacheWrite)} tokens in`, 'rose', [{ icon: ICON.up }, { bold: short(input + cacheWrite) }], 'Tokens sent to Claude that were not in the cache, since the session started or was resumed. Subagents included.'))
+    out.push(pill('output', `${short(output)} tokens out`, 'green', [{ icon: ICON.down }, { bold: short(output) }], 'Tokens Claude wrote since the session started or was resumed. Subagents included.'))
+    out.push(pill('cached', `${short(cacheRead)} tokens read from the cache`, 'blue', [{ icon: ICON.layers }, { bold: short(cacheRead) }], 'Tokens read from the prompt cache, which cost less, since the session started or was resumed. Subagents included.'))
   }
-  if (m.costUsd !== null) out.push(pill('cost', `Session cost $${m.costUsd.toFixed(2)}`, 'sand', [{ icon: ICON.coin }, { bold: `$${m.costUsd.toFixed(2)}` }], 'What this session has cost so far. An estimate, not your bill.'))
-  return out
-}
-
-// Which pills of a wrapped row sit too near its right edge for a card that opens rightwards. Desktop counts a column as
-// about 8 px; the row's gap is about 6
-export function nearRight(row: Pill[], columns: number, tipColumns: number): Set<string> {
-  const room = columns * 8, out = new Set<string>()
-  let x = 0
-  for (const p of row) {
-    if (x > 0 && x + p.width > room) x = 0
-    if (x + tipColumns * 8 > room) out.add(p.key)
-    x += p.width + 6
-  }
+  if (m.costUsd !== null) out.push(pill('cost', `Session cost $${m.costUsd.toFixed(2)}`, 'sand', [{ icon: ICON.coin }, { bold: `$${m.costUsd.toFixed(2)}` }], 'What the whole session has cost so far. An estimate, not your bill.'))
   return out
 }

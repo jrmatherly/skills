@@ -1,5 +1,6 @@
 import { atom, read } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
+import { chip } from './chip'
 import { type Config, keepText } from './core'
 import { redraw } from './edits'
 import { clean } from './library'
@@ -21,6 +22,7 @@ export function registerBand(on: On, cfg: Config): void {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
+    const Svg = e.surface === 'desktop' ? $.ui.resolve(e).Svg : null
     const { clips, top } = await read($, band)
     let room = e.props.bodyColumns - FIXED
     const fits = top.filter(t => {
@@ -28,21 +30,25 @@ export function registerBand(on: On, cfg: Config): void {
       if (isFit) room -= t.name.length + 6
       return isFit
     })
-    const isDesktop = e.surface === 'desktop'
-    // Without its chip a Desktop button reads as loose text beside the two that have one
-    const plain = isDesktop ? undefined : true
-    const buttons = [
-      { key: 'prompts', tip: 'Open your saved prompts.', button: <Button key="prompts" onPress={async () => { await openPanel($, cfg, 'prompts') }}>Prompts</Button> },
-      { key: 'clippings', tip: 'Open the text you have kept. Right-click text in the chat to keep more.', button: <Button key="clippings" onPress={async () => { await openPanel($, cfg, 'clippings') }}>{`Clippings ${clips}`}</Button> },
-      ...fits.map(t => ({
-        key: `top:${t.id}`,
-        tip: t.takesText ? `Use the saved prompt ${t.name}. It asks for your text first.` : `Put the saved prompt ${t.name} in the box, ready to send.`,
-        button: <Button key={`top:${t.id}`} plain={plain} label={t.takesText ? `${t.name}…` : t.name} onPress={() => usePrompt($, cfg, t.id, false)} />,
-      })),
-    ]
+    const open = (tab: 'prompts' | 'clippings') => async () => { await openPanel($, cfg, tab) }
+    const nameOf = (t: (typeof fits)[number]) => (t.takesText ? `${t.name}…` : t.name)
+    if (Svg) {
+      const ui = { Box, Text }
+      const button = (key: string, label: string, source: string, tip: string, onPress: () => Promise<void>) =>
+        withTip(ui, key, <Button key={key} plain label={label} onPress={onPress}><Svg source={source} alt={label} /></Button>, tip)
+      return (
+        <Box flexDirection="row" flexWrap="wrap" gap="xs">
+          {button('prompts', 'Prompts', chip('Prompts'), 'Open your saved prompts.', open('prompts'))}
+          {button('clippings', `Clippings ${clips}`, chip('Clippings', `${clips}`), 'Open the text you have kept. Right-click text in the chat to keep more.', open('clippings'))}
+          {fits.map(t => button(`top:${t.id}`, nameOf(t), chip(nameOf(t)), `Put the saved prompt ${t.name} in the box.${t.takesText ? ' It asks for your text first.' : ''}`, () => usePrompt($, cfg, t.id, false)))}
+        </Box>
+      )
+    }
     return (
       <Box flexDirection="row" gap={1}>
-        {buttons.map(b => (isDesktop ? withTip({ Box, Text }, b.key, b.button, b.tip, 'above') : b.button))}
+        <Button key="prompts" onPress={open('prompts')}>Prompts</Button>
+        <Button key="clippings" onPress={open('clippings')}>{`Clippings ${clips}`}</Button>
+        {fits.map(t => <Button key={`top:${t.id}`} plain label={nameOf(t)} onPress={() => usePrompt($, cfg, t.id, false)} />)}
       </Box>
     )
   })

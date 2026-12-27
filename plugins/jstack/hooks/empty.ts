@@ -19,4 +19,5 @@ export const EMPTY: Meter = {
   memoryConfig: null,
   details: false,
   agentsOpen: false,
+  menu: null,
 }

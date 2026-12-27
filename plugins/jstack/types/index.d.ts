@@ -31,6 +31,8 @@ export type Meter = {
   // Persisted in $.store: the metrics row shown, and the running agents listed one per line
   details: boolean
   agentsOpen: boolean
+  // Which control's choices are shown in Desktop, where they are a row of pills
+  menu: 'level' | 'actions' | null
 }
 
 // Percent of the context window at the end of each main turn, oldest first; the last reading in tokens; and each model's tokens

@@ -2,6 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Board, Step } from '../types'
+import { clean } from './charts'
 import { registerMeter, syncMeter, watchUsage } from './meter'
 import { stepPill } from './pills'
 import { withTip } from './tip'
@@ -47,8 +48,6 @@ function cut(text: string, columns: number): string {
   const cps = Array.from(text)
   return cps.length > columns ? cps.slice(0, Math.max(0, columns - 1)).join('') + '…' : text
 }
-// A control character makes the engine refuse the whole band, and a line break splits the row
-const clean = (s: string) => s.replace(/[\s\p{Cc}]+/gu, ' ').trim()
 function parse(input: Record<string, unknown>, size: number): Op | string {
   const str = (k: string) => (typeof input[k] === 'string' && clean(input[k] as string)) || undefined
   switch (input.op) {
@@ -172,7 +171,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column">
           <Box key="step-row" flexDirection="row" alignItems="center" gap="sm">
-            {withTip({ Box, Text }, p.key, <Svg key={p.key} source={p.source} alt={p.alt} />, p.tip, 'below')}
+            {withTip({ Box, Text }, p.key, <Svg key={p.key} source={p.source} alt={p.alt} />, p.tip)}
             <Text wrap="truncate-end">{text}</Text>
           </Box>
           {below}

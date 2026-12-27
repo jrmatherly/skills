@@ -2,18 +2,18 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, SessionPromptCache, SessionUsage, TurnUsage } from 'claude-code'
 
 import type { Cache, Limit, Meter, Tokens } from '../types'
-import { countTurn, registerCharts, short, toggleCharts } from './charts'
+import { clean, countTurn, registerCharts, short, toggleCharts } from './charts'
 import { EMPTY } from './empty'
-import { agentPill, agentsPill, contextTone, morePills, nearRight, type Pill, pills, quotaTone, WINDOWS } from './pills'
-import { TIP_COLUMNS, withTip } from './tip'
+import { agentPill, agentsPill, contextTone, controlPill, morePills, type Pill, pills, quotaLabel, quotaTone, WINDOWS } from './pills'
+import { withTip } from './tip'
 
 const meter = atom({ plugin: 'jstack', key: 'meter' } as const, EMPTY)
 const LEVELS = ['off', 'lite', 'full', 'ultra']
 const PONYTAIL = 'ponytail:ponytail'
 const COMMANDS = [
-  { value: 'simplify', label: 'Simplify', command: 'simplify' },
-  { value: 'review', label: 'Review', command: 'code-review' },
-  { value: 'remember', label: 'Remember', command: 'remember:remember' },
+  { value: 'simplify', label: 'Simplify', command: 'simplify', tip: 'Have Claude simplify the code that changed.' },
+  { value: 'review', label: 'Review', command: 'code-review', tip: 'Have Claude review the current change for bugs.' },
+  { value: 'remember', label: 'Remember', command: 'remember:remember', tip: 'Save a handoff note for the next session.' },
 ]
 
 function elapsed(ms: number): string {
@@ -331,7 +331,7 @@ export function registerMeter(on: On): void {
     const r = await next(e)
     const { agentId } = r
     // A resumed agent was already counted done once; it is not a new run
-    if (agentId !== undefined && e.resume === undefined) await update($, meter, m => ({ ...m, running: { ...m.running, [agentId]: { model: r.model, type: e.subagentType } } }))
+    if (agentId !== undefined && e.resume === undefined) await update($, meter, m => ({ ...m, running: { ...m.running, [agentId]: { model: r.model, type: clean(e.subagentType) } } }))
     return r
   }).catch(($, e, next) => next(e))
 
@@ -346,58 +346,57 @@ export function registerMeter(on: On): void {
     const Svg = e.surface === 'desktop' ? $.ui.resolve(e).Svg : null
     const { boardPath, memoryConfig } = m
     const actions = [
-      ...COMMANDS.filter(c => m.commands.includes(c.command)).map(c => ({ value: c.value, label: c.label, run: () => $.command.run({ command: c.command }) })),
-      ...(boardPath ? [{ value: 'board', label: 'Board', run: () => openBoard($, boardPath) }] : []),
-      ...(m.hasCheck ? [{ value: 'check', label: 'Check', run: () => check($) }] : []),
+      ...COMMANDS.filter(c => m.commands.includes(c.command)).map(c => ({ value: c.value, label: c.label, tip: c.tip, run: () => $.command.run({ command: c.command }) })),
+      ...(boardPath ? [{ value: 'board', label: 'Board', tip: "Open Ponytail's task board.", run: () => openBoard($, boardPath) }] : []),
+      ...(m.hasCheck ? [{ value: 'check', label: 'Check', tip: 'Run `pnpm check` in this folder.', run: () => check($) }] : []),
     ]
     const running = Object.entries(m.running)
     const hasMore = m.details && (m.turns > 0 || Boolean(m.costUsd))
-    const nameOf = (l: Limit) => WINDOWS[l.kind]?.label ?? l.kind
-    const level = (label: string | undefined, name: (l: string) => string) => (
-      <Select key="level" label={label} options={LEVELS.map(l => ({ value: l, label: name(l) }))} value={active ?? 'off'} onSelect={l => $.command.run({ command: PONYTAIL, args: l })} />
-    )
-    // value stays '' so the control reads as a menu; picking its first entry does nothing
-    const menu = (label: string | undefined, first: string) => (
-      <Select key="actions" label={label} options={[{ value: '', label: first }, ...actions]} value="" onSelect={v => actions.find(a => a.value === v)?.run()} />
-    )
-    // In Desktop a pill is a figure to read and a grey chip a control to press: `plain` would take the chip away
-    const plain = Svg ? undefined : true
-    const memoryButton = memoryConfig && memory ? (
-      <Button key="memory" plain={plain} onPress={() => openMemory($, memoryConfig)}>
-        <Text key="memory-state" color={MEMORY_TONE[memory]} dimColor={!(memory in MEMORY_TONE)}>{`Memory · ${memory}`}</Text>
-      </Button>
-    ) : null
-    const details = <Button key="details" plain={plain} label={m.details ? 'Less' : 'More'} onPress={() => toggle($, 'details')} />
-    const chartsButton = <Button key="charts" plain={plain} label="Charts" onPress={() => toggleCharts($)} />
     if (Svg) {
       const resets = m.limits.flatMap(l => {
         const at = resetAt(l)
-        return at ? [{ kind: l.kind, label: nameOf(l), at }] : []
+        return at ? [{ kind: l.kind, label: quotaLabel(l.kind), at }] : []
       })
       const figures = [...pills(m), ...(running.length + m.done > 0 ? [agentsPill(running.length, m.done)] : []), ...(hasMore ? morePills(m, elapsed(m.busyMs), resets) : [])]
       const agents = m.agentsOpen ? running.map(([id, a]) => agentPill(id, a.type, family(a.model))) : []
       const ui = { Box, Text }
-      const row = (key: string, list: Pill[]) => {
-        const atRight = nearRight(list, e.props.bodyColumns, TIP_COLUMNS)
-        return (
-          <Box key={key} flexDirection="row" flexWrap="wrap" gap="xs">
-            {list.map(p => withTip(ui, p.key, <Svg key={p.key} source={p.source} alt={p.alt} />, p.tip, 'below', atRight.has(p.key)))}
-          </Box>
-        )
+      const row = (key: string, list: Pill[]) => (
+        <Box key={key} flexDirection="row" flexWrap="wrap" gap="xs">
+          {list.map(p => withTip(ui, p.key, <Svg key={p.key} source={p.source} alt={p.alt} />, p.tip))}
+        </Box>
+      )
+      // `plain` takes Desktop's grey chip away and leaves its highlight and focus ring
+      const control = (key: string, label: string, source: string, tip: string, onPress: () => unknown) =>
+        withTip(ui, key, <Button key={key} plain label={label} onPress={() => onPress()}><Svg source={source} alt={label} /></Button>, tip)
+      const show = (menu: Meter['menu']) => update($, meter, prev => ({ ...prev, menu: prev.menu === menu ? null : menu }))
+      const pick = async (run: () => unknown) => {
+        await update($, meter, prev => ({ ...prev, menu: null }))
+        await run()
       }
+      const level = active ?? 'off'
       return (
         <Box flexDirection="column">
           <Box key="band" flexDirection="column" gap="sm">
             {row('pills', figures)}
             {agents.length > 0 ? row('agents-row', agents) : null}
             <Box key="controls" flexDirection="row" flexWrap="wrap" gap="xs">
-              {ponytail ? withTip(ui, 'level', level(undefined, l => `Level · ${l}`), 'Ponytail: how hard Claude aims for the smallest change. Off stops it.', 'above') : null}
-              {actions.length > 0 ? withTip(ui, 'actions', menu(undefined, 'Actions'), `Run a command now: ${actions.map(a => a.label).join(', ')}.`, 'above') : null}
-              {memoryButton && memory ? withTip(ui, 'memory', memoryButton, memoryTip(memory, hindsight), 'above') : null}
-              {withTip(ui, 'details', details, `${m.details ? 'Hide' : 'Show'} the turns, the agent time and when each quota resets.`, 'above')}
-              {withTip(ui, 'charts', chartsButton, 'Open or close a panel with the context per turn and the tokens per model.', 'above')}
-              {running.length > 0 ? withTip(ui, 'agents', <Button key="agents" label={m.agentsOpen ? 'Hide agents' : 'Agents'} onPress={() => toggle($, 'agentsOpen')} />, `${m.agentsOpen ? 'Hide' : 'List'} the running subagents.`, 'above') : null}
+              {ponytail ? control('level', `Level: ${level}`, controlPill('Level', { value: level, isMenu: true, isOn: m.menu === 'level' }), 'Ponytail: how hard Claude aims for the smallest change. Press to choose.', () => show('level')) : null}
+              {actions.length > 0 ? control('actions', 'Actions', controlPill('Actions', { isMenu: true, isOn: m.menu === 'actions' }), `Press to choose a command to run: ${actions.map(a => a.label).join(', ')}.`, () => show('actions')) : null}
+              {memoryConfig && memory ? control('memory', `Memory: ${memory}`, controlPill('Memory', { value: memory, dot: MEMORY_TONE[memory] ?? 'idle' }), memoryTip(memory, hindsight), () => openMemory($, memoryConfig)) : null}
+              {control('details', m.details ? 'Less' : 'More', controlPill(m.details ? 'Less' : 'More', { isOn: m.details }), `${m.details ? 'Hide' : 'Show'} the weekly quota, the turns, the agent time and when each quota resets.`, () => toggle($, 'details'))}
+              {control('charts', 'Charts', controlPill('Charts'), 'Open or close a panel with the context per turn and the tokens per model.', () => toggleCharts($))}
+              {running.length > 0 ? control('agents', m.agentsOpen ? 'Hide agents' : 'Agents', controlPill('Agents', { isOn: m.agentsOpen }), `${m.agentsOpen ? 'Hide' : 'List'} the running subagents.`, () => toggle($, 'agentsOpen')) : null}
             </Box>
+            {m.menu === 'level' && ponytail ? (
+              <Box key="level-menu" flexDirection="row" flexWrap="wrap" gap="xs">
+                {LEVELS.map(l => control(`level:${l}`, l, controlPill(l, { isOn: l === level }), l === 'off' ? 'Turn Ponytail off.' : `Set Ponytail to ${l}.`, () => pick(() => $.command.run({ command: PONYTAIL, args: l }))))}
+              </Box>
+            ) : null}
+            {m.menu === 'actions' && actions.length > 0 ? (
+              <Box key="actions-menu" flexDirection="row" flexWrap="wrap" gap="xs">
+                {actions.map(a => control(`action:${a.value}`, a.label, controlPill(a.label), a.tip, () => pick(a.run)))}
+              </Box>
+            ) : null}
           </Box>
           {below}
         </Box>
@@ -410,7 +409,7 @@ export function registerMeter(on: On): void {
       { key: 'time', label: 'agent time', value: elapsed(m.busyMs) },
       ...m.limits.map(l => {
         const tone = quotaTone(l.percentUsed), at = resetAt(l)
-        return { key: `limit-${l.kind}`, label: `${nameOf(l)} quota`, value: `${l.percentUsed}%`, sub: at && `resets ${at}`, color: tone === 'success' ? undefined : tone }
+        return { key: `limit-${l.kind}`, label: `${quotaLabel(l.kind)} quota`, value: `${l.percentUsed}%`, sub: at && `resets ${at}`, color: tone === 'success' ? undefined : tone }
       }),
     ]
     return (
@@ -425,11 +424,20 @@ export function registerMeter(on: On): void {
           {m.cache ? (
             <Text key="cache" tabular color={m.cache.isLow ? 'warning' : undefined} dimColor={!m.cache.isLow}>{cacheText(m.cache)}</Text>
           ) : null}
-          {ponytail ? level('Level', l => l) : null}
-          {actions.length > 0 ? menu('Actions', '…') : null}
-          {memoryButton}
-          {details}
-          {chartsButton}
+          {ponytail ? (
+            <Select key="level" label="Level" options={LEVELS.map(l => ({ value: l, label: l }))} value={active ?? 'off'} onSelect={l => $.command.run({ command: PONYTAIL, args: l })} />
+          ) : null}
+          {actions.length > 0 ? (
+            // value stays '' so the control reads as a menu; picking '…' does nothing
+            <Select key="actions" label="Actions" options={[{ value: '', label: '…' }, ...actions.map(a => ({ value: a.value, label: a.label }))]} value="" onSelect={v => actions.find(a => a.value === v)?.run()} />
+          ) : null}
+          {memoryConfig && memory ? (
+            <Button key="memory" plain onPress={() => openMemory($, memoryConfig)}>
+              <Text key="memory-state" color={MEMORY_TONE[memory]} dimColor={!(memory in MEMORY_TONE)}>{`Memory · ${memory}`}</Text>
+            </Button>
+          ) : null}
+          <Button key="details" plain label={m.details ? 'Less' : 'More'} onPress={() => toggle($, 'details')} />
+          <Button key="charts" plain label="Charts" onPress={() => toggleCharts($)} />
         </Box>
         {hasMore ? (
           // No width: Desktop shrinks every cell of a sized row to an ellipsis, so the row wraps instead

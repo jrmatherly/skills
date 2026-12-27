@@ -93,9 +93,14 @@ test('collapsed by default: context, the two menus and More, no metrics', async 
     if (surface === 'terminal') expect(context?.props.color).toBe('success')
     else expect(context).toBeUndefined()
     expect(await ui.find({ type: 'Text', text: /^cost/ })).toBeUndefined()
-    expect((await ui.find({ key: 'level' }))?.props.value).toBe('full')
-    const options = (await ui.find({ key: 'actions' }))?.props.options as { label: string }[]
-    expect(options.map(o => o.label)).toEqual([surface === 'terminal' ? '…' : 'Actions', 'Simplify', 'Review', 'Remember', 'Board', 'Check'])
+    if (surface === 'terminal') {
+      expect((await ui.find({ key: 'level' }))?.props.value).toBe('full')
+      const options = (await ui.find({ key: 'actions' }))?.props.options as { label: string }[]
+      expect(options.map(o => o.label)).toEqual(['…', 'Simplify', 'Review', 'Remember', 'Board', 'Check'])
+    } else {
+      expect((await ui.find({ key: 'level' }))?.props.label).toBe('Level: full')
+      expect((await ui.find({ key: 'actions' }))?.props.label).toBe('Actions')
+    }
     expect((await ui.find({ key: 'details' }))?.props.label).toBe('More')
     expect(await ui.find({ type: 'Text', text: 'below' })).toBeDefined()
     await ui.unmount()
@@ -730,7 +735,11 @@ for (const source of ['resume', 'fork'] as const)
   })
 
 type Drawn = { findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown> }[]> }
-const alts = async (ui: Drawn) => (await ui.findAll({ type: 'Svg' })).map(n => String(n.props.alt))
+// The figures: a control's drawing sits in a Button of the same label
+const alts = async (ui: Drawn) => {
+  const controls = new Set((await ui.findAll({ type: 'Button' })).map(b => b.props.label))
+  return (await ui.findAll({ type: 'Svg' })).map(n => String(n.props.alt)).filter(a => !controls.has(a))
+}
 const source = async (ui: Drawn, alt: RegExp) => String((await ui.findAll({ type: 'Svg' })).find(n => alt.test(String(n.props.alt)))?.props.source)
 // The mock clock starts at 0, so these windows are 53% and 12% through
 const LIMITS: SessionUsage['rateLimits'] = [{ kind: 'five_hour', percentUsed: 20, resetsAt: new Date(140 * MIN).toISOString() }, { kind: 'seven_day', percentUsed: 82, resetsAt: new Date(148 * 60 * MIN).toISOString() }]
@@ -743,7 +752,6 @@ test('Desktop draws a pill per figure, and the terminal none', async ($, on) => 
     'Context 38% full',
     'Prompt cache warm for 43m',
     '5h quota 20% used, 53% of its time passed, resets in 2h 20m',
-    '7d quota 82% used, 12% of its time passed, resets in 6d 4h',
     '1.0k tokens in',
     '200 tokens out',
     '3.0k tokens read from the cache',
@@ -751,7 +759,6 @@ test('Desktop draws a pill per figure, and the terminal none', async ($, on) => 
   ])
   expect(await ui.find({ type: 'Text', text: /^(context|cache)/ })).toBeUndefined()
   expect(await source(ui, /^5h/)).toContain('class="success"')
-  expect(await source(ui, /^7d/)).toContain('class="warning"')
   expect(await alts(await mount($, 'terminal'))).toEqual([])
 })
 test('in Desktop More adds only what the pills leave out', async ($, on) => {
@@ -759,12 +766,16 @@ test('in Desktop More adds only what the pills leave out', async ($, on) => {
   await start($)
   await turn($)
   const ui = await mount($, 'desktop')
+  expect(await alts(ui)).toContain('7d quota 82% used, 12% of its time passed, resets in 6d 4h')
+  expect(await source(ui, /^7d quota/)).toContain('class="warning"')
   const more = (await alts(ui)).slice(7)
   expect(more.slice(0, 2)).toEqual(['1 turn', 'Agent time 1m 5s'])
   expect(more[2]).toMatch(/^5h resets \d{1,2}:\d{2} [AP]M$/)
   expect(more[3]).toMatch(/^7d resets \w{3} \w{3} \d{2}, \d{1,2}:\d{2} [AP]M$/)
   await ui.press({ key: 'details' })
-  expect((await alts(ui)).length).toBe(7)
+  // Collapsed, the weekly quota goes too
+  expect((await alts(ui)).length).toBe(6)
+  expect((await alts(ui)).some(a => a.startsWith('7d'))).toBe(false)
 })
 test('the pills say what is missing: no context yet, a cold cache, a quota without a reset', async ($, on) => {
   world(on, { usage: { startedAt: 0, context: { window: 200000 }, rateLimits: [{ kind: 'spend_limit', percentUsed: 97 }], promptCache: { isWarm: false, expiresAt: 0, ttl: '1h', recacheTokens: 219982 } } })
@@ -830,43 +841,56 @@ test('a quota window shows its time with a clock slightly behind, and goes once 
   await clock.advance(301 * MIN)
   expect((await alts(ui)).some(a => a.startsWith('5h'))).toBe(false)
 })
-test('in Desktop every control has its chip and every pill and control its hover text, and the terminal has neither', async ($, on) => {
+test('in Desktop every pill, figure or control, has its hover text, and the terminal has none', async ($, on) => {
   world(on, { memory: MEMORY, details: true, spawned: [{ model: 'claude-opus-5-5', agentId: 'a1' }] })
   await start($)
   await spawn($)
   await turn($)
   const ui = await mount($, 'desktop')
-  for (const b of await ui.findAll({ type: 'Button' })) expect(b.props.plain).toBeUndefined()
-  for (const s of await ui.findAll({ type: 'Select' })) expect(s.props.label).toBeUndefined()
-  const count = async (type: 'Svg' | 'Button' | 'Select') => (await ui.findAll({ type })).length
+  await ui.press({ key: 'actions' })
+  expect(await ui.findAll({ type: 'Select' })).toEqual([])
   const cards = (await ui.findAll({ type: 'Box' })).filter(b => b.props.display === 'none')
-  expect(cards.length).toBe((await count('Svg')) + (await count('Button')) + (await count('Select')))
+  expect(cards.length).toBe((await ui.findAll({ type: 'Svg' })).length)
   expect(cards.every(c => c.text.length > 10)).toBe(true)
   // The kit's lookup leaves `hover` out of the props, so it is counted in the drawing
   expect(JSON.stringify(await ui.drawn()).split('"hover":{"display":"flex"}').length - 1).toBe(cards.length)
   expect(await ui.find({ type: 'Text', text: 'Hindsight memory is running on this machine. Press to open its dashboard.' })).toBeDefined()
-  const terminal = await mount($, 'terminal')
-  expect(JSON.stringify(await terminal.drawn()).includes('"hover"')).toBe(false)
-  expect((await terminal.find({ key: 'level' }))?.props.label).toBe('Level')
+  expect(JSON.stringify(await (await mount($, 'terminal')).drawn()).includes('"hover"')).toBe(false)
 })
-test('in Desktop the Agents chip lists the running agents as pills, their type escaped', async ($, on) => {
+test('in Desktop Level and Actions open their choices as pills, one at a time, and a pick runs and closes them', async ($, on) => {
+  const { ran } = world(on)
+  await start($)
+  const ui = await mount($, 'desktop')
+  expect(await ui.find({ key: 'level:lite' })).toBeUndefined()
+  await ui.press({ key: 'level' })
+  await ui.press({ key: 'actions' })
+  expect(await ui.find({ key: 'level:lite' })).toBeUndefined()
+  await ui.press({ key: 'action:simplify' })
+  expect(await ui.find({ key: 'action:simplify' })).toBeUndefined()
+  await ui.press({ key: 'level' })
+  await ui.press({ key: 'level:lite' })
+  expect(ran).toEqual([{ command: 'simplify', args: '' }, { command: 'ponytail:ponytail', args: 'lite' }])
+  await ui.press({ key: 'level' })
+  await ui.press({ key: 'level' })
+  expect(await ui.find({ key: 'level:lite' })).toBeUndefined()
+})
+test('in Desktop Agents lists the running agents as pills, their type cleaned and escaped', async ($, on) => {
   world(on, { spawned: [{ model: 'claude-opus-5-5', agentId: 'a1' }] })
   await start($)
   expect(await (await mount($, 'desktop')).find({ key: 'agents' })).toBeUndefined()
-  await spawn($, '<b>&x')
+  await spawn($, '<b>&\u001bx')
   const ui = await mount($, 'desktop')
   expect(await alts(ui)).toContain('Agents: 1 running, 0 done')
   await ui.press({ key: 'agents' })
-  expect(await source(ui, /^<b>&x on opus/)).toContain('&#60;b&#62;&#38;x')
+  expect(await source(ui, /^<b>& x on opus/)).toContain('&#60;b&#62;&#38; x')
   await turn($, { agentId: 'a1' })
   expect(await ui.find({ key: 'agents' })).toBeUndefined()
 })
-test('a pill near the right edge opens its card leftwards', async ($, on) => {
-  world(on)
+test('a gateway quota has one name in its pill and its reset', async ($, on) => {
+  world(on, { details: true, usage: { ...USAGE, rateLimits: [{ kind: 'spend_limit', percentUsed: 9, resetsAt: '2026-10-28T15:40:00Z' }] } })
   await start($)
   await turn($)
-  const ui = await mount($, 'desktop', { ...BAND, bodyColumns: 100 })
-  const cards = (await ui.findAll({ type: 'Box' })).filter(b => b.props.display === 'none')
-  expect(cards[0]?.props.left).toBe(0)
-  expect(cards.find(c => c.text.startsWith('What this session has cost'))?.props.right).toBe(0)
+  const drawn = await alts(await mount($, 'desktop'))
+  expect(drawn).toContain('spend quota 9% used')
+  expect(drawn.some(a => a.startsWith('spend resets '))).toBe(true)
 })
